@@ -1,0 +1,57 @@
+package dev.letitwalkautopilot.config;
+
+import net.neoforged.neoforge.common.ModConfigSpec;
+
+/** Server-side tuning. Lives in config/letitwalk_autopilot-common.toml. */
+public final class AutopilotConfig {
+    public static final ModConfigSpec SPEC;
+
+    public static final ModConfigSpec.BooleanValue SPAWN_ENABLED;
+    public static final ModConfigSpec.IntValue SPAWN_ONE_IN_CHUNK_LOADS;
+    public static final ModConfigSpec.IntValue MAX_BLOCK_LIGHT;
+    public static final ModConfigSpec.IntValue CLASS8_DEFEATS;
+    public static final ModConfigSpec.IntValue DEFEATS_PER_CLASS;
+    public static final ModConfigSpec.IntValue SPAWN_SPACING;
+    public static final ModConfigSpec.IntValue CLEARED_RADIUS;
+    public static final ModConfigSpec.IntValue PLAYER_SEARCH_RADIUS;
+    public static final ModConfigSpec.DoubleValue TURN_SIGN;
+    public static final ModConfigSpec.BooleanValue ALLOW_SWIMMING;
+
+    static {
+        ModConfigSpec.Builder b = new ModConfigSpec.Builder();
+
+        b.push("spawn");
+        SPAWN_ENABLED = b.comment("Allow mechs to spawn naturally when chunks load.")
+                .define("enabled", true);
+        SPAWN_ONE_IN_CHUNK_LOADS = b.comment("Roughly 1 in N chunk loads rolls a spawn. Higher = rarer.")
+                .defineInRange("oneInChunkLoads", 600, 1, 1_000_000);
+        MAX_BLOCK_LIGHT = b.comment("Spawn only where block light is at or below this value (0-15).")
+                .defineInRange("maxBlockLight", 7, 0, 15);
+        DEFEATS_PER_CLASS = b.comment("Mechs start at size class 1. Every N wild mechs defeated in the world",
+                        "(by anyone) unlocks the next size class, up to 7.")
+                .defineInRange("defeatsPerClass", 2, 1, 1000);
+        CLASS8_DEFEATS = b.comment("Wild mechs defeated in the world (by anyone) before size class 8 can spawn.")
+                .defineInRange("class8Defeats", 20, 0, 10_000);
+        SPAWN_SPACING = b.comment("No mech spawns within this many blocks of a living wild mech.")
+                .defineInRange("spawnSpacing", 256, 0, 4096);
+        CLEARED_RADIUS = b.comment("Defeating a wild mech stops ambushes within this many blocks of where it fell.")
+                .defineInRange("clearedRadius", 192, 0, 4096);
+        PLAYER_SEARCH_RADIUS = b.comment("Mechs only spawn within this many blocks of a player.")
+                .defineInRange("playerRadius", 128, 16, 1024);
+        b.pop();
+
+        b.push("control");
+        TURN_SIGN = b.comment("Manual override for the turn direction. The autopilot measures it on its own,",
+                        "so leave this at 1.0 unless you need to force the opposite direction.")
+                .defineInRange("turnSign", 1.0, -1.0, 1.0);
+        ALLOW_SWIMMING = b.comment("Mechs without jet feet may swim when water is the only way (they always prefer",
+                        "going around). Turn off if your mechs cannot climb back out of the water.")
+                .define("allowSwimming", true);
+        b.pop();
+
+        SPEC = b.build();
+    }
+
+    private AutopilotConfig() {
+    }
+}

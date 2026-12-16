@@ -1,0 +1,10 @@
+{
+  "type": "minecraft:block",
+  "pools": [
+    {
+      "bonus_rolls": 0.0,
+      "entries": [{ "type": "minecraft:item", "name": "letitwalk_autopilot:autopilot" }],
+      "rolls": 1.0
+    }
+  ]
+}

@@ -1,0 +1,63 @@
+plugins {
+    id 'java'
+    id 'net.neoforged.moddev' version '2.0.150'
+}
+
+version = project.mod_version
+group = project.mod_group
+base { archivesName = project.mod_id }
+
+java {
+    toolchain { languageVersion = JavaLanguageVersion.of(21) }
+    withSourcesJar()
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+neoForge {
+    version = project.neoforge_version
+
+    runs {
+        client {
+            client()
+        }
+    }
+
+    mods {
+        "${project.mod_id}" {
+            sourceSet sourceSets.main
+        }
+    }
+}
+
+def modpackMods = file(project.modpack_mods)
+
+dependencies {
+    // Compile-time only: the modpack provides these at runtime.
+    compileOnly files("${modpackMods}/create-1.21.1-6.0.10.jar")
+    compileOnly files("${modpackMods}/let_it_walk-0.1.5.jar")
+    compileOnly files("${modpackMods}/sable-neoforge-1.21.1-2.0.6.jar")
+    // Nested libraries inside Create (Ponder, Flywheel, Registrate) and Sable.
+    compileOnly files(zipTree("${modpackMods}/create-1.21.1-6.0.10.jar").matching {
+        include 'META-INF/jarjar/ponder-*.jar'
+        include 'META-INF/jarjar/flywheel-*.jar'
+        include 'META-INF/jarjar/Registrate-*.jar'
+    }.files)
+    compileOnly files(zipTree("${modpackMods}/sable-neoforge-1.21.1-2.0.6.jar").matching {
+        include 'META-INF/jarjar/sable-companion-common-*.jar'
+        include 'META-INF/jarjar/dev.ryanhcode.sable.sable-sable_rapier-*.jar'
+    }.files)
+}
+
+tasks.named('processResources', ProcessResources).configure {
+    def props = [
+        version: project.version,
+        mod_id: project.mod_id,
+    ]
+    inputs.properties props
+    filesMatching('META-INF/neoforge.mods.toml') {
+        expand props
+    }
+}

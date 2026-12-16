@@ -1,0 +1,30 @@
+package dev.letitwalkautopilot;
+
+import com.mojang.logging.LogUtils;
+import dev.letitwalkautopilot.block.AutopilotBlocks;
+import dev.letitwalkautopilot.config.AutopilotConfig;
+import dev.letitwalkautopilot.network.AutopilotNetwork;
+import dev.letitwalkautopilot.spawn.MechSpawner;
+import dev.letitwalkautopilot.util.ForceLoad;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.ModContainer;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.config.ModConfig;
+import net.neoforged.neoforge.common.NeoForge;
+import org.slf4j.Logger;
+
+@Mod(LetItWalkAutopilot.MODID)
+public final class LetItWalkAutopilot {
+    public static final String MODID = "letitwalk_autopilot";
+    public static final Logger LOGGER = LogUtils.getLogger();
+
+    public LetItWalkAutopilot(IEventBus modBus, ModContainer container) {
+        AutopilotBlocks.register(modBus);
+        modBus.addListener(AutopilotNetwork::register);
+        modBus.addListener(AutopilotBlocks::addToCreativeTab);
+        container.registerConfig(ModConfig.Type.COMMON, AutopilotConfig.SPEC);
+        NeoForge.EVENT_BUS.register(new MechSpawner());
+        ForceLoad.init();
+        NeoForge.EVENT_BUS.register(new dev.letitwalkautopilot.item.WalkerPlanEvents());
+    }
+}

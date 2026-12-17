@@ -35,6 +35,10 @@ public final class AutopilotBlocks {
     public static final DeferredItem<WalkerPlanItem> WALKER_PLAN = ITEMS.registerItem("walker_plan",
             WalkerPlanItem::new, new Item.Properties().stacksTo(1));
 
+    /** The Player ID: bound to a player, then put in an autopilot to make it follow only them. */
+    public static final DeferredItem<dev.letitwalkautopilot.item.PlayerIdItem> PLAYER_ID = ITEMS.registerItem(
+            "player_id", dev.letitwalkautopilot.item.PlayerIdItem::new, new Item.Properties().stacksTo(1));
+
     public static final Supplier<BlockEntityType<AutopilotBlockEntity>> BLOCK_ENTITY =
             BLOCK_ENTITIES.register("autopilot", () -> BlockEntityType.Builder.of(
                     AutopilotBlockEntity::new, AUTOPILOT.get()).build(null));
@@ -52,6 +56,7 @@ public final class AutopilotBlocks {
         if (event.getTabKey() == CreativeModeTabs.FUNCTIONAL_BLOCKS) {
             event.accept(AUTOPILOT_ITEM);
             event.accept(WALKER_PLAN);
+            event.accept(PLAYER_ID);
         }
     }
 }

@@ -1,20 +1,34 @@
 # Let it Walk! Autopilot
 
-An addon for **Let it Walk!** (NeoForge 1.21.1). It adds an autopilot block that links to a Walker Core and
-steers the walker by feeding it the same inputs the pilot controls use.
+An addon for **Let it Walk!** (NeoForge 1.21.1) that adds features and fixes bugs. Its main feature is an autopilot
+block that links to a Walker Core and steers the walker by feeding it the same inputs the pilot controls use.
+
+## Fixes and tweaks to Let it Walk
+
+- **Walker size limits are configurable** (`[walker]` in `letitwalk_autopilot-common.toml`): body blocks (default
+  8192, Let it Walk's own is 4096) and blocks per leg segment (default 1024, Let it Walk's own is 512).
+- **Clicks work while piloting** (Pilot Controls, handheld remote or a Dashpanels panel): Let it Walk blocked every
+  click while you held the controls. Now clicks are only blocked while the mouse steers (holding a limb key or the
+  lean / turn key), so buttons and levers can be used.
+- **Swimming**: the leg stroke is no longer reversed, and feet step higher so walkers can climb out onto the shore.
 
 ## Features
 
 - **Autopilot block**: a single 1x1x1 block, craftable. It links to a Walker Core next to it.
 - **HUD** opened by right-clicking the block. Tabs (Mode, Behavior) sit in a list beside the options of the active tab.
   Right-click switches tab, scroll picks an option, and both lists scroll smoothly and fade.
+- **Player ID**: shift + right-click to bind it to yourself (it glints), then right-click an autopilot with it. In
+  Follow mode that autopilot follows only that player. Shift + right-click the autopilot with an empty hand to take
+  the ID back out.
+- **Stands still while its player rides it**: a following mech stops when the player is on or inside it, instead of
+  turning in circles under them.
 - **Keeps a distance of 1/3 of the walker's size** from its target, so bigger walkers stay further back.
 - **Redstone output** on the four sides, 0-15, based on the angle to the target. With the target 45 degrees to the front-left,
   the front and left sides output 8. At 90 degrees to the right, only the right side outputs 15.
 - **Natural mech spawning**: on chunk load a rare roll checks biome and block light, then places a schematic in the
   air with a 2-block clear margin and assembles it immediately.
-- **Reputation**: each mech fight raises a player's reputation. Size class 8 needs a nearby player at or above the
-  threshold, so running away never unlocks it.
+- **World progress**: defeating wild mechs unlocks bigger ones and makes the area around the fight safe from new
+  spawns; mechs that give up a chase lower it again. Progress is shared by everyone on the server.
 
 ## Requirements
 

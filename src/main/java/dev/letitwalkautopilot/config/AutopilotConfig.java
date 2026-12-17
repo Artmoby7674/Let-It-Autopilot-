@@ -17,6 +17,8 @@ public final class AutopilotConfig {
     public static final ModConfigSpec.DoubleValue TURN_SIGN;
     public static final ModConfigSpec.BooleanValue ALLOW_SWIMMING;
     public static final ModConfigSpec.DoubleValue MAX_TURN_DEGREES;
+    public static final ModConfigSpec.IntValue MAX_BODY_BLOCKS;
+    public static final ModConfigSpec.IntValue MAX_LEG_SEGMENT_BLOCKS;
 
     static {
         ModConfigSpec.Builder b = new ModConfigSpec.Builder();
@@ -51,6 +53,15 @@ public final class AutopilotConfig {
         MAX_TURN_DEGREES = b.comment("Fastest the autopilot turns a mech, in degrees per second. Lower it if big mechs",
                         "fall over while turning (their legs cannot keep up).")
                 .defineInRange("maxTurnDegreesPerSecond", 15.0, 1.0, 180.0);
+        b.pop();
+
+        b.push("walker");
+        MAX_BODY_BLOCKS = b.comment("Most blocks a Let it Walk walker's body (hull and everything attached to the core)",
+                        "may have when it assembles. Let it Walk's own limit is 4096. Very big walkers cost more TPS.")
+                .defineInRange("maxBodyBlocks", 8192, 64, 65536);
+        MAX_LEG_SEGMENT_BLOCKS = b.comment("Most blocks in one leg segment (between two joints, or a joint and the foot).",
+                        "Let it Walk's own limit is 512.")
+                .defineInRange("maxLegSegmentBlocks", 1024, 16, 16384);
         b.pop();
 
         SPEC = b.build();

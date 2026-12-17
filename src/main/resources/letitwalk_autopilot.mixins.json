@@ -4,10 +4,14 @@
   "package": "dev.letitwalkautopilot.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
+    "BuiltLegAssemblerMixin",
     "WalkerBrainMixin",
     "WalkerSwimMixin"
   ],
   "injectors": {
     "defaultRequire": 0
-  }
+  },
+  "client": [
+    "PilotInputMixin"
+  ]
 }

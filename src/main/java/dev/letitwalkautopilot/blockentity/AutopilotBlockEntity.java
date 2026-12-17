@@ -131,6 +131,7 @@ public class AutopilotBlockEntity extends BlockEntity {
     private double lastTurnCommand;
     private double turnResponse = -1;    // measured: radians the body turns per tick per unit of turn command
     private Vec3 lastForward;
+    private net.minecraft.world.item.ItemStack playerId = net.minecraft.world.item.ItemStack.EMPTY;   // bound card
     private java.util.UUID followed;     // the player being followed, kept until they get too far
     private boolean directLine;          // the straight line to the target is walkable (checked every few ticks)
     private int aimTimer;
@@ -919,6 +920,40 @@ public class AutopilotBlockEntity extends BlockEntity {
         return Math.max(WANDER_ARRIVE, size / 3);
     }
 
+    /** The player bound by the Player ID in this autopilot, or null. */
+    private java.util.UUID cardPlayer() {
+        return playerId.isEmpty() ? null : dev.letitwalkautopilot.item.PlayerIdItem.boundPlayer(playerId);
+    }
+
+    /** The Player ID inside, or an empty stack. */
+    public net.minecraft.world.item.ItemStack playerId() {
+        return playerId;
+    }
+
+    /** Puts a Player ID in (or takes it out with an empty stack) and returns the one that was there. */
+    public net.minecraft.world.item.ItemStack swapPlayerId(net.minecraft.world.item.ItemStack stack) {
+        net.minecraft.world.item.ItemStack old = playerId;
+        playerId = stack;
+        followed = null;
+        setChanged();
+        if (level != null) {
+            level.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(), 3);   // the client knows it is in
+        }
+        return old;
+    }
+
+    /**
+     * True if the player is on or inside the mech: within its bounding box, or standing up to 3 blocks above it.
+     * Following them then would only make the mech turn in circles under them.
+     */
+    private static boolean isOnMech(ServerPlayer player, SubLevel sub) {
+        var box = sub.boundingBox();
+        Vec3 p = player.position();
+        return p.x >= box.minX() - 0.5 && p.x <= box.maxX() + 0.5
+                && p.z >= box.minZ() - 0.5 && p.z <= box.maxZ() + 0.5
+                && p.y >= box.minY() - 1 && p.y <= box.maxY() + 3;
+    }
+
     private Vec3 resolveTarget(ServerLevel level, Vec3 mech, Vec3 forward, SubLevel sub) {
         switch (activeMode()) {
             case MODE_FOLLOW: {
@@ -929,14 +964,19 @@ public class AutopilotBlockEntity extends BlockEntity {
                     if (player == null) {
                         return null;
                     }
+                } else if (cardPlayer() != null) {
+                    // A Player ID is in: follow only that player, and wait while they are away.
+                    player = level.getPlayerByUUID(cardPlayer()) instanceof ServerPlayer sp && !sp.isSpectator()
+                            ? sp : null;
+                    followed = player == null ? null : player.getUUID();
                 } else if (player == null || player.isSpectator()) {
                     // A friendly mech is force-loaded, so it keeps its player at any distance. It only picks someone
                     // new if that player left, changed dimension or became a spectator.
                     player = nearestPlayer(level, mech, FOLLOW_PICK);
                     followed = player == null ? null : player.getUUID();
                 }
-                if (player == null) {
-                    return null;
+                if (player == null || isOnMech(player, sub)) {
+                    return null;   // nobody to follow, or they are riding it: stand still instead of spinning
                 }
                 Vec3 p = player.position();
                 double size = Math.max(2.0, Steering.size(sub));
@@ -1100,6 +1140,9 @@ public class AutopilotBlockEntity extends BlockEntity {
         super.saveAdditional(tag, registries);
         tag.putInt("Mode", mode);
         tag.putInt("Behavior", behavior);
+        if (!playerId.isEmpty()) {
+            tag.put("PlayerId", playerId.save(registries));
+        }
         if (wild) {
             tag.putBoolean("Wild", true);
             tag.putLong("WildId", wildId);
@@ -1123,6 +1166,10 @@ public class AutopilotBlockEntity extends BlockEntity {
         super.loadAdditional(tag, registries);
         mode = tag.getInt("Mode");
         behavior = tag.getInt("Behavior");
+        playerId = tag.contains("PlayerId")
+                ? net.minecraft.world.item.ItemStack.parse(registries, tag.getCompound("PlayerId"))
+                        .orElse(net.minecraft.world.item.ItemStack.EMPTY)
+                : net.minecraft.world.item.ItemStack.EMPTY;
         wild = tag.getBoolean("Wild");
         wildId = tag.getLong("WildId");
         wildSize = tag.getInt("WildSize");

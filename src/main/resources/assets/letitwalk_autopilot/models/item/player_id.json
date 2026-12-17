@@ -1,0 +1,6 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "letitwalk_autopilot:item/player_id"
+  }
+}

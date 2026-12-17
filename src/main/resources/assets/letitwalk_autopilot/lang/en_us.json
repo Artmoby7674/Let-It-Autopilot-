@@ -1,5 +1,15 @@
 {
   "block.letitwalk_autopilot.autopilot": "Autopilot",
   "itemGroup.letitwalk_autopilot": "Let it Walk! Autopilot",
-  "item.letitwalk_autopilot.walker_plan": "Walker Plan"
+  "item.letitwalk_autopilot.walker_plan": "Walker Plan",
+  "item.letitwalk_autopilot.player_id": "Player ID",
+  "tooltip.letitwalk_autopilot.player_id.bound": "Bound to %s",
+  "tooltip.letitwalk_autopilot.player_id.blank": "Blank",
+  "tooltip.letitwalk_autopilot.player_id.use": "Shift + right-click to bind it to yourself. Right-click an Autopilot to make it follow only that player.",
+  "message.letitwalk_autopilot.player_id.bound": "Player ID bound to %s",
+  "message.letitwalk_autopilot.player_id.blank": "This Player ID is blank: shift + right-click to bind it first",
+  "message.letitwalk_autopilot.player_id.inserted": "This autopilot now follows %s",
+  "message.letitwalk_autopilot.player_id.removed": "Player ID taken out: the autopilot follows the nearest player again",
+  "key.letitwalk_autopilot.unused": "(unused)",
+  "key.categories.letitwalk_autopilot": "Let it Walk! Autopilot"
 }

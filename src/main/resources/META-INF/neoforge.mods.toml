@@ -5,7 +5,7 @@ license = "Unspecified"
 [[mods]]
 modId = "${mod_id}"
 version = "${version}"
-displayName = "Let it Walk! Autopilot"
+displayName = "Let It Autopilot"
 description = '''Features and fixes for Let it Walk!: an autopilot block (follow, wander, behaviours, Walker Plans, redstone output), natural mech spawning, configurable walker size limits and swimming fixes.'''
 
 [[dependencies."${mod_id}"]]

@@ -6,6 +6,7 @@
   "mixins": [
     "BuiltLegAssemblerMixin",
     "WalkerBrainMixin",
+    "WalkerGlueMixin",
     "WalkerSwimMixin"
   ],
   "injectors": {

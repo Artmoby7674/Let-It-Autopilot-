@@ -65,3 +65,7 @@ tasks.named('processResources', ProcessResources).configure {
         expand props
     }
 }
+
+tasks.named('jar') {
+    archiveFileName = "Let_It_Autopilot_${project.version}.jar"
+}

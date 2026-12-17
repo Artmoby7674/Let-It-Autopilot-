@@ -10,6 +10,8 @@ block that links to a Walker Core and steers the walker by feeding it the same i
 - **Clicks work while piloting** (Pilot Controls, handheld remote or a Dashpanels panel): Let it Walk blocked every
   click while you held the controls. Now clicks are only blocked while the mouse steers (holding a limb key or the
   lean / turn key), so buttons and levers can be used.
+- **Glue stays on walkers**: super glue and honey glue (Create Simulated) move onto the walker when it assembles,
+  instead of being left behind in the world.
 - **Swimming**: the leg stroke is no longer reversed, and feet step higher so walkers can climb out onto the shore.
 
 ## Features

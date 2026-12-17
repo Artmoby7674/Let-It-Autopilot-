@@ -24,7 +24,8 @@ steers the walker by feeding it the same inputs the pilot controls use.
 ## Building
 
 The jars for Create, Sable and Let it Walk are **not** copied into this project. The build reads them from your
-modpack's mods folder, set in `gradle.properties`:
+modpack's mods folder. It is a personal path, so set it in your own `~/.gradle/gradle.properties` (not the
+project's):
 
 ```properties
 modpack_mods=/path/to/your/modpack/mods

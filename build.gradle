@@ -32,6 +32,10 @@ neoForge {
     }
 }
 
+if (!project.hasProperty('modpack_mods')) {
+    throw new GradleException("Set modpack_mods to your modpack's mods folder in ~/.gradle/gradle.properties "
+            + "(see README.md), e.g. modpack_mods=/path/to/your/modpack/mods")
+}
 def modpackMods = file(project.modpack_mods)
 
 dependencies {

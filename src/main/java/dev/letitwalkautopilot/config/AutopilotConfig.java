@@ -16,6 +16,7 @@ public final class AutopilotConfig {
     public static final ModConfigSpec.IntValue PLAYER_SEARCH_RADIUS;
     public static final ModConfigSpec.DoubleValue TURN_SIGN;
     public static final ModConfigSpec.BooleanValue ALLOW_SWIMMING;
+    public static final ModConfigSpec.DoubleValue MAX_TURN_DEGREES;
 
     static {
         ModConfigSpec.Builder b = new ModConfigSpec.Builder();
@@ -47,6 +48,9 @@ public final class AutopilotConfig {
         ALLOW_SWIMMING = b.comment("Mechs without jet feet may swim when water is the only way (they always prefer",
                         "going around). Turn off if your mechs cannot climb back out of the water.")
                 .define("allowSwimming", true);
+        MAX_TURN_DEGREES = b.comment("Fastest the autopilot turns a mech, in degrees per second. Lower it if big mechs",
+                        "fall over while turning (their legs cannot keep up).")
+                .defineInRange("maxTurnDegreesPerSecond", 15.0, 1.0, 180.0);
         b.pop();
 
         SPEC = b.build();

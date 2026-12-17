@@ -78,8 +78,8 @@ public class AutopilotBlockEntity extends BlockEntity {
     private static final double WAYPOINT_STEP = 3.0;
     private static final double WAYPOINT_REACH = 1.2;
     private static final int WAYPOINT_INTERVAL = 10;
-    private static final int CALIBRATE_TICKS = 30;
-    private static final double CALIBRATE_TURN = 0.2;
+    private static final int CALIBRATE_TICKS = 40;
+    private static final double CALIBRATE_TURN = 0.02;   // a gentle nudge, so big mechs do not fall over
     private static final int CALIBRATE_MAX_ATTEMPTS = 3;
     private static final int PILOT_YIELD_TICKS = 20;
     private static final int LINK_RADIUS = 6;
@@ -128,6 +128,9 @@ public class AutopilotBlockEntity extends BlockEntity {
     private int gearWanted = MIN_GEAR;   // gear chosen from distance this tick
     private int gearTimer;
     private double turnSmoothed;
+    private double lastTurnCommand;
+    private double turnResponse = -1;    // measured: radians the body turns per tick per unit of turn command
+    private Vec3 lastForward;
     private java.util.UUID followed;     // the player being followed, kept until they get too far
     private boolean directLine;          // the straight line to the target is walkable (checked every few ticks)
     private int aimTimer;
@@ -372,8 +375,10 @@ public class AutopilotBlockEntity extends BlockEntity {
         // Soft deadband (no sudden start at its edge), then ease the turn in and out: the turn rate may only change
         // a little each tick, so the mech leans into turns and straightens out gradually instead of snapping.
         double error = Math.signum(rel) * Math.max(0, Math.abs(rel) - TURN_DEADBAND);
-        double wanted = Mth.clamp(error * TURN_GAIN, -MAX_TURN, MAX_TURN);
+        double cap = turnCap(forward);
+        double wanted = Mth.clamp(error * TURN_GAIN, -cap, cap);
         turnSmoothed += Mth.clamp(wanted - turnSmoothed, -TURN_EASE, TURN_EASE);
+        lastTurnCommand = turnSmoothed;
         double turn = turnSmoothed * turnDirection * AutopilotConfig.TURN_SIGN.get();
         if (waypoint == null) {
             // No clear way ahead: stop walking but keep turning toward the target. After a while pick a new wander point.
@@ -660,6 +665,28 @@ public class AutopilotBlockEntity extends BlockEntity {
     }
 
     /**
+     * The largest turn command allowed this tick, so the body turns no faster than the configured limit (15 degrees
+     * a second by default) and big mechs' legs can keep up. How far a command turns the body depends on the walker,
+     * so this measures it: each tick it compares the heading change with the command that caused it. If the body is
+     * still turning too fast (it lags behind the command), the cap drops further at once.
+     */
+    private double turnCap(Vec3 forward) {
+        double limit = Math.toRadians(AutopilotConfig.MAX_TURN_DEGREES.get()) / 20.0;   // radians per tick
+        double rate = lastForward == null ? 0 : Math.abs(Steering.signedAngle(lastForward, forward));
+        lastForward = forward;
+        if (Math.abs(lastTurnCommand) > 0.003 && rate > 1e-4) {
+            double sample = rate / Math.abs(lastTurnCommand);
+            turnResponse = turnResponse < 0 ? sample : turnResponse * 0.9 + sample * 0.1;
+        }
+        // Until the walker has been measured, start with a small command.
+        double cap = turnResponse > 0 ? Math.min(MAX_TURN, limit / turnResponse) : 0.015;
+        if (rate > limit * 1.2) {
+            cap = Math.min(cap, Math.abs(lastTurnCommand) * 0.7);   // over the limit right now: back off
+        }
+        return cap;
+    }
+
+    /**
      * Learns which way a positive turn command actually turns the walker. It sends a small turn for a moment and
      * measures the heading change. Positive means the walker turned right, so the sign is kept as it is.
      */
@@ -674,7 +701,7 @@ public class AutopilotBlockEntity extends BlockEntity {
         }
         double turned = Steering.signedAngle(calibrateStart, forward);
         calibrateStart = null;
-        if (Math.abs(turned) < 0.02) {
+        if (Math.abs(turned) < 0.005) {
             // The walker did not turn (no power, or still parked). Try again a few times, then use the default.
             if (++calibrateAttempts >= CALIBRATE_MAX_ATTEMPTS) {
                 calibrated = true;

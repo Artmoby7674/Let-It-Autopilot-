@@ -27,6 +27,9 @@ block that links to a Walker Core and steers the walker by feeding it the same i
   the front and left sides output 8. At 90 degrees to the right, only the right side outputs 15.
 - **Natural mech spawning**: on chunk load a rare roll checks biome and block light, then places a schematic in the
   air with a 2-block clear margin and assembles it immediately.
+  Any Create schematic works: build a mech, save it unassembled with the Schematic and Quill, and put the `.nbt` in
+  `config/letitwalk_autopilot/schematics/` named `<behavior>_<feet>_<body>_<size>.nbt` (see `config/letitwalk_autopilot/guide.md`). It
+  needs a Walker Core; an autopilot is added next to the core if the schematic has none.
 - **World progress**: defeating wild mechs unlocks bigger ones and makes the area around the fight safe from new
   spawns; mechs that give up a chase lower it again. Progress is shared by everyone on the server.
 

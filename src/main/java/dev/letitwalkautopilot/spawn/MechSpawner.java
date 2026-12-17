@@ -3,7 +3,9 @@ package dev.letitwalkautopilot.spawn;
 import dev.letitwalk.content.WalkerCoreBlock;
 import dev.letitwalkautopilot.LetItWalkAutopilot;
 import dev.letitwalkautopilot.blockentity.AutopilotBlockEntity;
+import dev.letitwalkautopilot.block.AutopilotBlocks;
 import dev.letitwalkautopilot.config.AutopilotConfig;
+import net.minecraft.core.Direction;
 import dev.letitwalk.walker.WalkerAssembler;
 import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
@@ -54,34 +56,71 @@ import java.util.stream.Stream;
  */
 public final class MechSpawner {
     private static final int GAP = 2;
-    private static final String SCHEMATIC_README = """
-            # Mech schematics
+    private static final String GUIDE = """
+            # Let it Walk! Autopilot: custom mechs
 
-            Put Create schematic files (.nbt) in this folder. Natural spawns pick one at random.
+            Wild mechs spawn from Create schematics in `config/letitwalk_autopilot/schematics/`. You can add your own.
 
-            ## File name
+            ## Adding a mech
 
-            `<behavior>_<feet>_<body>_<size>.nbt`, for example `aggressive_hover_spider_2.nbt`.
+            1. Build the mech with a Walker Core, but do NOT assemble it (do not right-click the core yet).
+            2. Save it with Create's Schematic and Quill. The file goes to the game's `schematics` folder.
+            3. Copy the `.nbt` file into `config/letitwalk_autopilot/schematics/`.
+            4. Rename it following the naming rules below. Files with a wrong name are ignored.
 
-            - behavior: passive, aggressive, cautious, skittish or guardian
-            - feet: optional `hover` (jet feet, so the mech can hover in combat)
-            - body: any word describing the body, such as spider, biped or atat
-            - size: size class 1 to 8. Higher classes are rarer and need more space.
-              New worlds start with class 1. Defeating wild mechs (anyone, world-wide) unlocks bigger classes;
-              class 8 needs the most defeats. See config/letitwalk_autopilot-common.toml.
+            An autopilot block is optional: if the schematic has none, one is added next to the Walker Core.
 
-            ## Defeats and safe areas
+            ## Naming rules
 
-            - A wild mech is defeated when its autopilot block is broken, its Walker Core is wrecked or
-              disassembled, or a player takes it over (autopilot screen or Walker Plan).
-            - The area around a defeat never gets ambushes again, and no mech spawns near a living wild mech.
+            ```
+            <behavior>_<feet>_<body>_<size>.nbt
+            ```
 
-            ## Requirements
+            Parts are separated by underscores, in lower or upper case.
 
-            - The schematic must contain a Walker Core and an autopilot block.
-            - It spawns in the air above a chunk with a 2-block clear margin all around.
-            - Mechs spawn already assembled, so they do not need a right-click.
+            | Part     | Required | Values |
+            |----------|----------|--------|
+            | behavior | yes      | `passive`, `aggressive`, `cautious`, `skittish` or `guardian` |
+            | feet     | no       | `hover` if the mech has Jet Feet (only a label: jet feet are detected on their own) |
+            | body     | yes      | Any word or words, e.g. `spider`, `biped`, `big_crawler` |
+            | size     | yes      | Size class, a number from 1 to 8 |
+
+            Examples:
+
+            - `passive_spider_1.nbt`: a small, harmless spider.
+            - `aggressive_hover_biped_4.nbt`: a hunting biped with jet feet.
+            - `guardian_artcorp_crawler_6.nbt`: a large crawler guarding its spawn point (the body is `artcorp_crawler`).
+
+            ## Behaviors
+
+            - **passive**: wanders around. Runs away when shot.
+            - **aggressive**: hunts players who come within 48 blocks and gives up if they get far enough away.
+              Shooting it makes it go after the shooter.
+            - **cautious**: wanders, keeping more distance from what it approaches. Runs away when shot.
+            - **skittish**: runs away from players who come close, and when shot.
+            - **guardian**: stays near where it spawned and walks back if it strays. Runs away when shot.
+
+            ## Size classes
+
+            The size class is how big and dangerous you consider the mech. Pick it yourself, from 1 (small) to 8 (huge).
+
+            - A new world only spawns class 1 mechs.
+            - Every 2 wild mechs defeated in the world (by anyone) unlocks the next class, up to 7.
+            - Class 8 needs 20 defeats.
+            - An aggressive mech giving up a chase counts against progress, so sizes can go back down.
+            - Among the unlocked classes, bigger ones spawn less often.
+
+            These numbers can be changed in `config/letitwalk_autopilot-common.toml`, under `[spawn]`.
+
+            ## Defeating a mech
+
+            A wild mech counts as defeated when its autopilot is broken, its Walker Core is wrecked or disassembled, or
+            a player takes it over (autopilot screen or Walker Plan). No new mechs spawn near where it fell.
             """;
+    private static final String SCHEMATIC_README = """
+            Put mech schematics (.nbt) here. See ../guide.md for how to make them and how to name them.
+            """;
+
     private static final int ATTEMPT_INTERVAL_TICKS = 20;
     private static final int MAX_PENDING = 8;
 
@@ -113,10 +152,9 @@ public final class MechSpawner {
         Path dir = schematicFolder();
         try {
             Files.createDirectories(dir);
-            Path readme = dir.resolve("README.md");
-            if (!Files.exists(readme)) {
-                Files.writeString(readme, SCHEMATIC_README);
-            }
+            // Rewritten every start so they always match this version of the mod.
+            writeIfChanged(dir.resolve("README.md"), SCHEMATIC_README);
+            writeIfChanged(dir.getParent().resolve("guide.md"), GUIDE);
         } catch (IOException e) {
             LetItWalkAutopilot.LOGGER.warn("Could not create the mech schematic folder", e);
         }
@@ -224,20 +262,76 @@ public final class MechSpawner {
         sub.updateLastPose();
 
         BlockPos core = null;
-        for (BlockPos p : BlockPos.betweenClosed(BlockPos.ZERO,
-                new BlockPos(size.getX() - 1, size.getY() - 1, size.getZ() - 1))) {
+        BlockPos autopilot = null;
+        BlockPos max = new BlockPos(size.getX() - 1, size.getY() - 1, size.getZ() - 1);
+        for (BlockPos p : BlockPos.betweenClosed(BlockPos.ZERO, max)) {
             if (accessor.getBlockState(p).getBlock() instanceof WalkerCoreBlock) {
                 core = p.immutable();
-            } else if (accessor.getBlockEntity(p) instanceof AutopilotBlockEntity be) {
-                be.applyConfig(AutopilotBlockEntity.MODE_WANDER, profile.behavior());
-                long id = level.random.nextLong();
-                be.markWild(id, profile.sizeClass());
-                world.seen(id, level.dimension().location().toString(), origin.getX() + size.getX() / 2.0,
-                        origin.getZ() + size.getZ() / 2.0, profile.sizeClass(), level.getGameTime());
+            } else if (autopilot == null && accessor.getBlockEntity(p) instanceof AutopilotBlockEntity) {
+                autopilot = p.immutable();
             }
+        }
+        if (core == null) {
+            LetItWalkAutopilot.LOGGER.warn("Mech schematic {} has no Walker Core", profile.fileName());
+        } else if (autopilot == null) {
+            // Player-made schematics need not include an autopilot: add one in a free spot touching the core.
+            autopilot = freeSpotNear(accessor, core, max);
+            if (autopilot != null) {
+                accessor.setBlock(autopilot, AutopilotBlocks.AUTOPILOT.get().defaultBlockState(), Block.UPDATE_CLIENTS);
+            } else {
+                LetItWalkAutopilot.LOGGER.warn("Mech schematic {} has no room for an autopilot next to its core",
+                        profile.fileName());
+            }
+        }
+        if (autopilot != null && accessor.getBlockEntity(autopilot) instanceof AutopilotBlockEntity be) {
+            be.applyConfig(AutopilotBlockEntity.MODE_WANDER, profile.behavior());
+            long id = level.random.nextLong();
+            be.markWild(id, profile.sizeClass());
+            world.seen(id, level.dimension().location().toString(), origin.getX() + size.getX() / 2.0,
+                    origin.getZ() + size.getZ() / 2.0, profile.sizeClass(), level.getGameTime());
         }
         if (core != null) {
             WalkerAssembler.assemble(level, plot.getCenterBlock().offset(core));
+        }
+    }
+
+    /**
+     * An air spot inside the schematic box for an added autopilot: next to the core if possible (above first, then
+     * the sides, then below), otherwise the closest air within 2 blocks that touches a block, so it joins the hull.
+     */
+    private static BlockPos freeSpotNear(net.minecraft.world.level.LevelAccessor accessor, BlockPos core, BlockPos max) {
+        java.util.function.Predicate<BlockPos> inside = p -> p.getX() >= 0 && p.getY() >= 0 && p.getZ() >= 0
+                && p.getX() <= max.getX() && p.getY() <= max.getY() && p.getZ() <= max.getZ();
+        Direction[] order = {Direction.UP, Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST,
+                Direction.DOWN};
+        for (Direction d : order) {
+            BlockPos p = core.relative(d);
+            if (inside.test(p) && accessor.isEmptyBlock(p)) {
+                return p;
+            }
+        }
+        BlockPos best = null;
+        double bestDist = Double.MAX_VALUE;
+        for (BlockPos p : BlockPos.betweenClosed(core.offset(-2, -2, -2), core.offset(2, 2, 2))) {
+            if (!inside.test(p) || !accessor.isEmptyBlock(p)) {
+                continue;
+            }
+            boolean touches = false;
+            for (Direction d : Direction.values()) {
+                touches |= !accessor.isEmptyBlock(p.relative(d));
+            }
+            double dist = p.distSqr(core);
+            if (touches && dist < bestDist) {
+                best = p.immutable();
+                bestDist = dist;
+            }
+        }
+        return best;
+    }
+
+    private static void writeIfChanged(Path file, String text) throws IOException {
+        if (!Files.exists(file) || !Files.readString(file).equals(text)) {
+            Files.writeString(file, text);
         }
     }
 

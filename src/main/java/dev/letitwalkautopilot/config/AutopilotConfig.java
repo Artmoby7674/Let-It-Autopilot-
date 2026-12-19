@@ -24,6 +24,7 @@ public final class AutopilotConfig {
     public static final ModConfigSpec.BooleanValue FREEZE_PARKED_LEGS;
     public static final ModConfigSpec.BooleanValue HANGING_LIMB_SWING;
     public static final ModConfigSpec.IntValue MAX_TURRET_BLOCKS;
+    public static final ModConfigSpec.DoubleValue CANNON_RECOIL;
     public static final ModConfigSpec.DoubleValue TURRET_STIFFNESS;
     public static final ModConfigSpec.DoubleValue TURRET_DAMPING;
     public static final ModConfigSpec.DoubleValue LIGHT_RELOAD_SECONDS;
@@ -92,6 +93,10 @@ public final class AutopilotConfig {
         b.push("weapons");
         MAX_TURRET_BLOCKS = b.comment("Most blocks a turret (everything built on a gun swivel) may have.")
                 .defineInRange("maxTurretBlocks", 2048, 1, 65536);
+        CANNON_RECOIL = b.comment("Kick of one WariumCE battle cannon or artillery shot on the structure it is built on, in",
+                        "Warium's own recoil units (Warium's defaults: battle cannon 200, artillery 320). Warium's speed",
+                        "scaling and its wariumBlockWeaponRecoil gamerule still apply. 0 keeps Warium's own values.")
+                .defineInRange("cannonRecoil", 400.0, 0.0, 100000.0);
         TURRET_STIFFNESS = b.comment("How hard a gun swivel's motor pulls its turret to the aim angle, per unit of the",
                         "turret's inertia. Higher turns faster but can shake.")
                 .defineInRange("turretStiffness", 30.0, 1.0, 1000.0);

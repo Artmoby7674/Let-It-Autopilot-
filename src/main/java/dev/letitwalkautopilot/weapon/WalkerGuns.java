@@ -74,7 +74,7 @@ public final class WalkerGuns {
     private static final int TARGET_TTL = 10;
     private static final int WILD_TTL = 40;
 
-    private record Gun(BlockPos pos, int tier, boolean pulse) {
+    record Gun(BlockPos pos, int tier, boolean pulse) {
     }
 
     private record Scan(long time, List<Gun> guns) {
@@ -121,6 +121,9 @@ public final class WalkerGuns {
         if (wild && aggressive) {
             WILD.put(root.getUniqueId(), new Wild(level, root.getUniqueId(), centre, size, now));
         }
+        if (PilotLock.point(root.getUniqueId()) != null) {
+            return;   // the pilot locked a target: only their selected kind fires, at it (see PilotWeapons)
+        }
         if (!fire) {
             TARGETS.remove(root.getUniqueId());
             return;
@@ -151,6 +154,15 @@ public final class WalkerGuns {
                 }
             }
         }
+    }
+
+    /** A pilot's lock (see PilotLock) is this walker's target: its swivels turn to it. */
+    static void lockTarget(UUID root, Vec3 point, long now) {
+        TARGETS.put(root, new Aim(point, now));
+    }
+
+    static boolean inRange(Pose3dc pose, Gun gun, Vec3 target) {
+        return target.distanceTo(pose.transformPosition(Vec3.atCenterOf(gun.pos()))) <= RANGE[gun.tier()];
     }
 
     /** Where this walker's guns are aimed now (for its turrets), or null when it has no target. */
@@ -253,52 +265,62 @@ public final class WalkerGuns {
     // ---------------------------------------------------------------- aim and fire
 
     private static void aimAndFire(ServerLevel level, Pose3dc pose, Gun gun, Vec3 target, long now) {
-        BlockState state = level.getBlockState(gun.pos());
-        Direction facing = facing(state);
-        BlockEntity be = level.getBlockEntity(gun.pos());
-        if (facing == null || be == null) {
-            return;
-        }
         Vec3 from = pose.transformPosition(Vec3.atCenterOf(gun.pos()));
-        Vec3 toTarget = target.subtract(from);
-        if (toTarget.length() > RANGE[gun.tier()]) {
+        if (target.distanceTo(from) > RANGE[gun.tier()]) {
             return;
         }
+        if (aim(level, pose, gun.pos(), target)) {
+            fire(level, gun, now);
+        }
+    }
+
+    /**
+     * Turns a Warium gun's own aim (X / Z / Pitch) towards {@code target}, as far as its cone allows. True when it
+     * then points at the target.
+     */
+    static boolean aim(ServerLevel level, Pose3dc pose, BlockPos pos, Vec3 target) {
+        BlockState state = level.getBlockState(pos);
+        Direction facing = facing(state);
+        BlockEntity be = level.getBlockEntity(pos);
+        if (facing == null || be == null) {
+            return false;
+        }
+        Vec3 from = pose.transformPosition(Vec3.atCenterOf(pos));
         // Into the gun's own (plot) space, where Warium reads its aim.
-        Vec3 local = pose.transformNormalInverse(toTarget);
+        Vec3 local = pose.transformNormalInverse(target.subtract(from));
         Vec3 f = Vec3.atLowerCornerOf(facing.getNormal());
         double along = local.dot(f);
         if (along <= 1.0e-3) {
-            return;   // behind the gun
+            return false;   // behind the gun
         }
-        boolean onTarget;
         CompoundTag data = be.getPersistentData();
-        if (facing.getAxis().isHorizontal()) {
-            // Warium fires along (facing + X, Pitch, facing + Z): scale the direction so its facing part is 1.
-            Vec3 v = local.scale(1.0 / along);
-            double x = v.x - f.x;
-            double z = v.z - f.z;
-            double lateral = Math.hypot(x, z);
-            onTarget = lateral <= CONE && Math.abs(v.y) <= MAX_PITCH;
-            if (lateral > CONE) {
-                x *= CONE / lateral;
-                z *= CONE / lateral;
-            }
-            double pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, v.y));
-            if (Math.abs(data.getDouble("X") - x) > 1.0e-3 || Math.abs(data.getDouble("Z") - z) > 1.0e-3
-                    || Math.abs(data.getDouble("Pitch") - pitch) > 1.0e-3) {
-                data.putDouble("X", x);
-                data.putDouble("Z", z);
-                data.putDouble("Pitch", pitch);
-                be.setChanged();
-            }
-        } else {
-            // A gun pointing up or down cannot be aimed by Warium; fire only when the target is straight ahead.
-            onTarget = along / local.length() > 0.97;
+        if (!facing.getAxis().isHorizontal()) {
+            // A gun pointing up or down cannot be aimed by Warium; it is on target only straight ahead.
+            return along / local.length() > 0.97;
         }
-        if (!onTarget) {
-            return;
+        // Warium fires along (facing + X, Pitch, facing + Z): scale the direction so its facing part is 1.
+        Vec3 v = local.scale(1.0 / along);
+        double x = v.x - f.x;
+        double z = v.z - f.z;
+        double lateral = Math.hypot(x, z);
+        boolean onTarget = lateral <= CONE && Math.abs(v.y) <= MAX_PITCH;
+        if (lateral > CONE) {
+            x *= CONE / lateral;
+            z *= CONE / lateral;
         }
+        double pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, v.y));
+        if (Math.abs(data.getDouble("X") - x) > 1.0e-3 || Math.abs(data.getDouble("Z") - z) > 1.0e-3
+                || Math.abs(data.getDouble("Pitch") - pitch) > 1.0e-3) {
+            data.putDouble("X", x);
+            data.putDouble("Z", z);
+            data.putDouble("Pitch", pitch);
+            be.setChanged();
+        }
+        return onTarget;
+    }
+
+    /** Fires a gun: a pulse for cannons and rocket pods (at most every PULSE_GAP ticks), a held signal for the rest. */
+    static void fire(ServerLevel level, Gun gun, long now) {
         if (gun.pulse()) {
             Long last = PULSED.get(gun.pos());
             if (last != null && now - last < PULSE_GAP && now >= last) {
@@ -306,7 +328,7 @@ public final class WalkerGuns {
             }
             PULSED.put(gun.pos(), now);
             GunTrigger.hold(level, gun.pos(), now);
-            level.neighborChanged(gun.pos(), state.getBlock(), gun.pos());
+            level.neighborChanged(gun.pos(), level.getBlockState(gun.pos()).getBlock(), gun.pos());
             GunTrigger.release(level, gun.pos());
         } else {
             GunTrigger.hold(level, gun.pos(), now + HOLD);
@@ -314,7 +336,7 @@ public final class WalkerGuns {
     }
 
     /** The Warium guns on a structure, by size, looked for again every few seconds. */
-    private static List<Gun> guns(ServerLevel level, SubLevel part) {
+    static List<Gun> guns(ServerLevel level, SubLevel part) {
         long now = level.getGameTime();
         Scan scan = GUNS.get(part.getUniqueId());
         if (scan != null && now - scan.time() < SCAN_INTERVAL && now >= scan.time()) {

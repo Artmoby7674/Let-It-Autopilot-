@@ -17,13 +17,20 @@
     "CopycatBoardGuardMixin",
     "WalkerPilotMixin",
     "WariumHeldFireMixin",
-    "WariumPulseFireMixin"
+    "WariumPulseFireMixin",
+    "WariumCannonRecoilMixin",
+    "WariumSpearGuidanceMixin"
   ],
   "injectors": {
     "defaultRequire": 0
   },
   "client": [
     "PilotInputMixin",
-    "HugeParticleMixin"
+    "HugeParticleMixin",
+    "CameraShoulderMixin",
+    "CameraCycleMixin",
+    "CreativeScreenAccessor",
+    "ItemPickerMenuAccessor",
+    "CreativeTabSectionMixin"
   ]
 }

@@ -1,0 +1,239 @@
+package dev.letitwalkautopilot.weapon;
+
+import dev.letitwalk.content.WalkerCoreBlockEntity;
+import dev.letitwalkautopilot.blockentity.AutopilotBlockEntity;
+import dev.letitwalkautopilot.network.AutopilotNetwork;
+import dev.letitwalkautopilot.util.PlotScan;
+import dev.letitwalkautopilot.util.SightRay;
+import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+import dev.ryanhcode.sable.sublevel.SubLevel;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.projectile.ProjectileUtil;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * A pilot's target lock. With Gun Override on and a weapon kind selected, left click locks onto the structure or
+ * entity under the pilot's look (clicking the ground or the sky lets go). The walker's swivels turn to it, the
+ * selected kind fires at it on its own, and WariumCE radar and strike spear missiles launched from the walker fly to
+ * it. The lock goes when its target does, when it gets too far, or when nobody has piloted the walker for a while.
+ */
+@EventBusSubscriber(modid = "letitwalk_autopilot")
+public final class PilotLock {
+    private static final double REACH = 512;
+    private static final long PILOT_GRACE = 40;
+    private static final int OVERRIDE_CHECK = 20;
+
+    /** A lock on an entity ({@code entity}) or on a spot of a structure ({@code sub}, {@code local}). */
+    private static final class Lock {
+        final ServerLevel level;
+        @Nullable final UUID entity;
+        @Nullable final UUID sub;
+        final Vec3 local;
+        UUID pilot;
+        long pilotSeen;
+        @Nullable Vec3 point;
+        Vec3 velocity = Vec3.ZERO;
+
+        Lock(ServerLevel level, @Nullable UUID entity, @Nullable UUID sub, Vec3 local, UUID pilot, long now) {
+            this.level = level;
+            this.entity = entity;
+            this.sub = sub;
+            this.local = local;
+            this.pilot = pilot;
+            this.pilotSeen = now;
+        }
+    }
+
+    /** Locks by the walker's root structure. */
+    private static final Map<UUID, Lock> LOCKS = new HashMap<>();
+    private record Override(boolean on, long time) {
+    }
+
+    private static final Map<WalkerCoreBlockEntity, Override> OVERRIDES = new java.util.WeakHashMap<>();
+
+    private PilotLock() {
+    }
+
+    /** Whether the walker's autopilot has Gun Override on (checked again every second). */
+    static boolean gunOverride(ServerLevel level, WalkerCoreBlockEntity core) {
+        long now = level.getGameTime();
+        Override o = OVERRIDES.get(core);
+        if (o != null && now - o.time() < OVERRIDE_CHECK && now >= o.time()) {
+            return o.on();
+        }
+        boolean on = false;
+        SubLevel body = Sable.HELPER.getContaining(level, core.getBlockPos());
+        if (body != null) {
+            for (SubLevel part : WariumCompat.parts(level, WariumCompat.root(level, body))) {
+                if (PlotScan.find(part, AutopilotBlockEntity.class, AutopilotBlockEntity::gunOverride) != null) {
+                    on = true;
+                    break;
+                }
+            }
+        }
+        OVERRIDES.put(core, new Override(on, now));
+        return on;
+    }
+
+    @Nullable
+    private static UUID rootOf(ServerLevel level, WalkerCoreBlockEntity core) {
+        SubLevel body = Sable.HELPER.getContaining(level, core.getBlockPos());
+        return body == null ? null : WariumCompat.root(level, body).getUniqueId();
+    }
+
+    /** The locked point for the walker whose root structure is {@code root}, or null. */
+    @Nullable
+    static Vec3 point(UUID root) {
+        Lock lock = LOCKS.get(root);
+        return lock == null ? null : lock.point;
+    }
+
+    /** The locked target's velocity, in blocks per tick (zero when unknown). */
+    static Vec3 velocity(UUID root) {
+        Lock lock = LOCKS.get(root);
+        return lock == null ? Vec3.ZERO : lock.velocity;
+    }
+
+    /** The pilot clicked: lock onto what they look at, or let go if that is nothing they can lock. */
+    static void click(ServerLevel level, ServerPlayer pilot, WalkerCoreBlockEntity core) {
+        UUID root = rootOf(level, core);
+        if (root == null) {
+            return;
+        }
+        Vec3 eye = pilot.getEyePosition();
+        SubLevel seat = Sable.HELPER.getContaining(level, eye);
+        if (seat != null) {
+            eye = seat.logicalPose().transformPosition(eye);
+        }
+        Vec3 dir = pilot.getViewVector(1f);   // already turned with the seat (like the main sight's)
+        Vec3 end = eye.add(dir.scale(REACH));
+        Set<UUID> own = new HashSet<>();
+        SubLevel body = Sable.HELPER.getContaining(level, core.getBlockPos());
+        for (SubLevel p : WariumCompat.parts(level, WariumCompat.root(level, body))) {
+            own.add(p.getUniqueId());
+        }
+        SightRay.Hit block = SightRay.hit(level, eye, end, pilot, own, SubLevel::logicalPose);
+        double reach = block == null ? REACH : block.world().distanceTo(eye);
+        Vec3 stop = eye.add(dir.scale(reach));
+        EntityHitResult entityHit = ProjectileUtil.getEntityHitResult(level, pilot, eye, stop,
+                new AABB(eye, stop).inflate(1.0), e -> e.isAlive() && e.isPickable() && !e.isSpectator()
+                        && e != pilot && !pilot.isPassengerOfSameVehicle(e), 0.3f);
+        Lock lock = null;
+        long now = level.getGameTime();
+        if (entityHit != null) {
+            lock = new Lock(level, entityHit.getEntity().getUUID(), null, Vec3.ZERO, pilot.getUUID(), now);
+        } else if (block != null && block.sub() != null) {
+            lock = new Lock(level, null, block.sub().getUniqueId(), block.local(), pilot.getUUID(), now);
+        }
+        if (lock == null) {
+            if (LOCKS.remove(root) != null) {
+                send(pilot, null);
+            }
+            return;
+        }
+        lock.point = resolve(lock);
+        LOCKS.put(root, lock);
+        send(pilot, lock);
+    }
+
+    /**
+     * Where a spear missile fired from {@code hardpoint} should fly: the walker's lock, else what its autopilot is
+     * shooting at. {point, velocity per tick}, or null when it has nothing to fly to.
+     */
+    @Nullable
+    public static Vec3[] guidance(ServerLevel level, net.minecraft.core.BlockPos hardpoint) {
+        SubLevel sub = Sable.HELPER.getContaining(level, hardpoint);
+        if (sub == null) {
+            return null;
+        }
+        SubLevel root = WariumCompat.root(level, sub);
+        Vec3 point = point(root.getUniqueId());
+        if (point != null) {
+            return new Vec3[]{point, velocity(root.getUniqueId())};
+        }
+        Vec3 auto = WalkerGuns.target(level, root);
+        return auto == null ? null : new Vec3[]{auto, Vec3.ZERO};
+    }
+
+    /** Lets go of the walker's lock, if it has one. */
+    static void drop(ServerLevel level, WalkerCoreBlockEntity core, ServerPlayer pilot) {
+        UUID root = rootOf(level, core);
+        if (root != null && LOCKS.remove(root) != null) {
+            send(pilot, null);
+        }
+    }
+
+    /** The pilot of a locked walker is still there. */
+    static void seen(ServerLevel level, WalkerCoreBlockEntity core, ServerPlayer pilot) {
+        UUID root = rootOf(level, core);
+        Lock lock = root == null ? null : LOCKS.get(root);
+        if (lock != null) {
+            if (!lock.pilot.equals(pilot.getUUID())) {
+                lock.pilot = pilot.getUUID();
+                send(pilot, lock);
+            }
+            lock.pilotSeen = level.getGameTime();
+        }
+    }
+
+    @Nullable
+    private static Vec3 resolve(Lock lock) {
+        if (lock.entity != null) {
+            Entity e = lock.level.getEntity(lock.entity);
+            return e == null || !e.isAlive() ? null : e.getBoundingBox().getCenter();
+        }
+        SubLevelContainer container = SubLevelContainer.getContainer(lock.level);
+        SubLevel sub = container == null || lock.sub == null ? null : container.getSubLevel(lock.sub);
+        return sub == null || sub.isRemoved() ? null : sub.logicalPose().transformPosition(lock.local);
+    }
+
+    @SubscribeEvent
+    public static void onServerTick(ServerTickEvent.Post event) {
+        for (Iterator<Map.Entry<UUID, Lock>> it = LOCKS.entrySet().iterator(); it.hasNext(); ) {
+            Lock lock = it.next().getValue();
+            long now = lock.level.getGameTime();
+            Vec3 before = lock.point;
+            lock.point = resolve(lock);
+            ServerPlayer pilot = lock.level.getServer().getPlayerList().getPlayer(lock.pilot);
+            boolean far = lock.point != null && pilot != null && lock.point.distanceTo(pilot.position()) > REACH * 1.5;
+            if (lock.point == null || far || now - lock.pilotSeen > PILOT_GRACE) {
+                it.remove();
+                if (pilot != null) {
+                    send(pilot, null);
+                }
+                continue;
+            }
+            lock.velocity = before == null ? Vec3.ZERO : lock.point.subtract(before);
+        }
+    }
+
+    private static void send(ServerPlayer pilot, @Nullable Lock lock) {
+        AutopilotNetwork.LockPayload payload = lock == null ? AutopilotNetwork.LockPayload.NONE
+                : lock.entity != null
+                        ? new AutopilotNetwork.LockPayload(1, entityId(lock), new UUID(0, 0), Vec3.ZERO)
+                        : new AutopilotNetwork.LockPayload(2, 0, lock.sub, lock.local);
+        PacketDistributor.sendToPlayer(pilot, payload);
+    }
+
+    private static int entityId(Lock lock) {
+        Entity e = lock.level.getEntity(lock.entity);
+        return e == null ? -1 : e.getId();
+    }
+}

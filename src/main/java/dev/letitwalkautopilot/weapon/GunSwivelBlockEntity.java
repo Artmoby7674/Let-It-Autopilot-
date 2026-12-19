@@ -1,5 +1,7 @@
 package dev.letitwalkautopilot.weapon;
 
+import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
+import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
 import dev.letitwalkautopilot.config.AutopilotConfig;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.physics.constraint.RotaryConstraintConfiguration;
@@ -15,19 +17,19 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtUtils;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3d;
 
+import java.util.List;
 import java.util.UUID;
 
 /**
  * The gun swivel's state. While WHOLE and on a structure it asks {@link TurretAssembly} to split it; as the BASE it
  * keeps the turning joint to its turret part (making it again after a reload) and drives the joint's motor to the
- * aim angle.
+ * aim angle, kept within its two angle limits (see {@link SwivelLimit}).
  */
-public class GunSwivelBlockEntity extends BlockEntity {
+public class GunSwivelBlockEntity extends SmartBlockEntity {
     /** Ticks to wait after landing on a structure before splitting, so the structure has finished assembling. */
     private static final int SETTLE = 5;
     /** Ticks the turret part may be missing (still loading) before the base gives up on it. */
@@ -45,8 +47,74 @@ public class GunSwivelBlockEntity extends BlockEntity {
     private int retryCooldown;
     private int lostTicks;
 
+    private SwivelLimit firstLimit;
+    private SwivelLimit secondLimit;
+
     public GunSwivelBlockEntity(BlockPos pos, BlockState state) {
         super(Weapons.GUN_SWIVEL_BE.get(), pos, state);
+    }
+
+    @Override
+    public void addBehaviours(List<BlockEntityBehaviour> behaviours) {
+        firstLimit = new SwivelLimit(this, true);
+        secondLimit = new SwivelLimit(this, false);
+        behaviours.add(firstLimit);
+        behaviours.add(secondLimit);
+    }
+
+    /** The two limits' values in degrees (first: Left / Up, second: Right / Down). */
+    int[] limits() {
+        return new int[]{firstLimit.getValue(), secondLimit.getValue()};
+    }
+
+    void setLimits(int[] limits) {
+        firstLimit.setValue(limits[0]);
+        secondLimit.setValue(limits[1]);
+    }
+
+    /**
+     * The allowed turn, {lo, hi} in radians about the swivel's axis (right-hand rule), from its limits; infinite where
+     * free. {@code sign} as for {@link #limit}.
+     */
+    float[] range(double sign) {
+        double first = firstLimit == null ? Double.POSITIVE_INFINITY : firstLimit.radians();
+        double second = secondLimit == null ? Double.POSITIVE_INFINITY : secondLimit.radians();
+        return new float[]{(float) -(sign > 0 ? second : first), (float) (sign > 0 ? first : second)};
+    }
+
+    /**
+     * Keeps an aim angle within the limits: Left / Up bounds the turn one way, Right / Down the other. Of the ways to
+     * reach {@code wanted}, the one inside the limits nearest the current angle; if none is, the nearer limit.
+     */
+    private double limit(double wanted, double sign) {
+        double first = firstLimit == null ? Double.POSITIVE_INFINITY : firstLimit.radians();
+        double second = secondLimit == null ? Double.POSITIVE_INFINITY : secondLimit.radians();
+        if (Double.isInfinite(first) && Double.isInfinite(second)) {
+            return wanted;
+        }
+        double hi = sign > 0 ? first : second;   // how far the positive way may go
+        double lo = -(sign > 0 ? second : first);
+        double best = Double.NaN;
+        for (int k = -2; k <= 2; k++) {
+            double c = wanted + k * 2 * Math.PI;
+            if (c >= lo && c <= hi && (Double.isNaN(best) || Math.abs(c - angle) < Math.abs(best - angle))) {
+                best = c;
+            }
+        }
+        if (!Double.isNaN(best)) {
+            return best;
+        }
+        double toHi = Double.isInfinite(hi) ? Double.POSITIVE_INFINITY : Math.abs(wrap(wanted - hi));
+        double toLo = Double.isInfinite(lo) ? Double.POSITIVE_INFINITY : Math.abs(wrap(wanted - lo));
+        return toHi <= toLo ? hi : lo;
+    }
+
+    private static double wrap(double a) {
+        a = (a + Math.PI) % (2 * Math.PI);
+        if (a < 0) {
+            a += 2 * Math.PI;
+        }
+        return a - Math.PI;
     }
 
     public double angle() {
@@ -69,6 +137,7 @@ public class GunSwivelBlockEntity extends BlockEntity {
     }
 
     void serverTick() {
+        tick();
         if (!(level instanceof ServerLevel server)) {
             return;
         }
@@ -122,7 +191,8 @@ public class GunSwivelBlockEntity extends BlockEntity {
         Direction facing = getBlockState().getValue(GunSwivelBlock.FACING);
         // While the walker is piloted, turn toward where the pilot looks.
         double aimed = TurretAim.aim(server, worldPosition, facing, parentSub, partSub, angle);
-        if (!Double.isNaN(aimed) && Math.abs(aimed - angle) > 1.0e-3) {
+        aimed = limit(Double.isNaN(aimed) ? angle : aimed, TurretAim.positiveWay(server, facing, partSub));
+        if (Math.abs(aimed - angle) > 1.0e-3) {
             angle = aimed;
             setChanged();
         }
@@ -171,15 +241,15 @@ public class GunSwivelBlockEntity extends BlockEntity {
     }
 
     @Override
-    public void setRemoved() {
+    public void invalidate() {
         release();
         LOADED.remove(this);
-        super.setRemoved();
+        super.invalidate();
     }
 
     @Override
-    protected void saveAdditional(CompoundTag tag, HolderLookup.Provider registries) {
-        super.saveAdditional(tag, registries);
+    protected void write(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket) {
+        super.write(tag, registries, clientPacket);
         if (turret != null) {
             tag.putUUID("Turret", turret);
         }
@@ -190,8 +260,8 @@ public class GunSwivelBlockEntity extends BlockEntity {
     }
 
     @Override
-    protected void loadAdditional(CompoundTag tag, HolderLookup.Provider registries) {
-        super.loadAdditional(tag, registries);
+    protected void read(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket) {
+        super.read(tag, registries, clientPacket);
         turret = tag.hasUUID("Turret") ? tag.getUUID("Turret") : null;
         head = NbtUtils.readBlockPos(tag, "Head").orElse(null);
         angle = tag.getDouble("Angle");

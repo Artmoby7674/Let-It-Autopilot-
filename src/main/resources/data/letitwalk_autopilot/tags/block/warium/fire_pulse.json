@@ -16,6 +16,14 @@
     {
       "id": "wariumce:large_rocket_pod",
       "required": false
+    },
+    {
+      "id": "wariumce:strike_spear_missile_hardpoint",
+      "required": false
+    },
+    {
+      "id": "wariumce:radar_spear_missile_hardpoint",
+      "required": false
     }
   ]
 }

@@ -83,7 +83,6 @@ public class AutopilotBlockEntity extends BlockEntity {
     private static final int CALIBRATE_MAX_ATTEMPTS = 3;
     private static final int PILOT_YIELD_TICKS = 20;
     private static final int LINK_RADIUS = 6;
-    private static final double REACH = 3.5;
     private static final double ROUTE_MIN_DISTANCE = 10.0; // closer targets use the little goal points only
     private static final int ROUTE_INTERVAL = 100;          // re-plan the long route every 5 seconds
     private static final int ROUTE_RADIUS = 128;
@@ -111,7 +110,6 @@ public class AutopilotBlockEntity extends BlockEntity {
     private Vec3 homePoint;
     private int pauseTicks;
     private boolean walking;
-    private int attackCooldown;
     private int signalTimer;
     private final int[] signals = new int[4]; // N, E, S, W
     private Vec3 waypoint;       // next little goal point, in world space; null = no clear way
@@ -249,9 +247,6 @@ public class AutopilotBlockEntity extends BlockEntity {
             }
         } else if (!wantLoad && (forceLoaded || !forceChecked)) {
             releaseForceLoad(level);
-        }
-        if (attackCooldown > 0) {
-            attackCooldown--;
         }
         if (linkTimer-- <= 0 || linkedCore == null || !isCore(level, linkedCore)) {
             linkedCore = findCore(level);
@@ -419,7 +414,6 @@ public class AutopilotBlockEntity extends BlockEntity {
                     core.isPowered(), core.getSpeed());
         }
         updateSignals(mech, forward, toTarget);
-        attackNearbyPlayers(level, mech);
     }
 
     /**
@@ -1109,19 +1103,6 @@ public class AutopilotBlockEntity extends BlockEntity {
         }
         boolean piloted = dev.letitwalkautopilot.weapon.WalkerPilots.pilot(level, core) != null;
         dev.letitwalkautopilot.weapon.WalkerGuns.tick(level, core, wild, true, !piloted || gunOverride);
-    }
-
-    private void attackNearbyPlayers(ServerLevel level, Vec3 mech) {
-        if (behavior != BEHAVIOR_AGGRESSIVE || attackCooldown > 0) {
-            return;
-        }
-        for (ServerPlayer player : level.players()) {
-            if (player.position().distanceTo(mech) <= REACH + 2) {
-                player.hurt(level.damageSources().generic(), 2.0f);
-                attackCooldown = 20;
-                return;
-            }
-        }
     }
 
     private static ServerPlayer nearestPlayer(ServerLevel level, Vec3 from, double radius) {

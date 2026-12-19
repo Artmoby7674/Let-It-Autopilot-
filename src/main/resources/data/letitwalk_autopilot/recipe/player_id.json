@@ -1,0 +1,9 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    { "item": "minecraft:paper" },
+    { "item": "let_it_walk:klaxium_spike" }
+  ],
+  "result": { "id": "letitwalk_autopilot:player_id", "count": 1 }
+}

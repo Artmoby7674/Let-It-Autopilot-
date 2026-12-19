@@ -1,0 +1,9 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    { "item": "minecraft:paper" },
+    { "item": "let_it_walk:klaxium_nugget" }
+  ],
+  "result": { "id": "letitwalk_autopilot:walker_plan", "count": 1 }
+}

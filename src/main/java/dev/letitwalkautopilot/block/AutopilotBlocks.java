@@ -5,7 +5,6 @@ import dev.letitwalkautopilot.item.WalkerPlanItem;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
-import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.neoforged.bus.api.IEventBus;
@@ -43,6 +42,10 @@ public final class AutopilotBlocks {
             BLOCK_ENTITIES.register("autopilot", () -> BlockEntityType.Builder.of(
                     AutopilotBlockEntity::new, AUTOPILOT.get()).build(null));
 
+    public static final net.minecraft.resources.ResourceKey<net.minecraft.world.item.CreativeModeTab> LIW_TAB =
+            net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.CREATIVE_MODE_TAB,
+                    net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("let_it_walk", "main"));
+
     private AutopilotBlocks() {
     }
 
@@ -53,7 +56,8 @@ public final class AutopilotBlocks {
     }
 
     public static void addToCreativeTab(BuildCreativeModeTabContentsEvent event) {
-        if (event.getTabKey() == CreativeModeTabs.FUNCTIONAL_BLOCKS) {
+        // In Let it Walk's own tab, after its items, under the addon's banner (see client.CreativeBanner).
+        if (event.getTabKey() == LIW_TAB) {
             event.accept(AUTOPILOT_ITEM);
             event.accept(WALKER_PLAN);
             event.accept(PLAYER_ID);

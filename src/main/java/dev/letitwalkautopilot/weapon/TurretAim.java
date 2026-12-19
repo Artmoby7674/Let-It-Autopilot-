@@ -25,6 +25,7 @@ import org.joml.Vector3d;
 
 import dev.letitwalkautopilot.network.AutopilotNetwork;
 import dev.letitwalkautopilot.util.SightMath;
+import dev.letitwalkautopilot.util.SightRay;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import java.util.HashSet;
@@ -63,7 +64,7 @@ final class TurretAim {
 
     /**
      * The new aim angle for a swivel (its BASE at {@code base} on {@code parent}, turning {@code part}), or NaN to
-     * leave it as it is (no pilot, or no gun on the turret).
+     * leave it as it is (no pilot, no gun on the turret, or the pilot has not selected a kind this turret carries).
      */
     static double aim(ServerLevel level, BlockPos base, Direction facing, SubLevel parent, SubLevel part,
                       double commanded) {
@@ -73,6 +74,13 @@ final class TurretAim {
         ServerPlayer pilot = core == null ? null : WalkerPilots.pilot(level, core);
         if (auto == null && pilot == null) {
             return Double.NaN;
+        }
+        if (auto == null) {
+            // Following the pilot's look: only turrets carrying the selected kind; with None, every turret holds.
+            String selected = PilotWeapons.selected(pilot);
+            if (selected.isEmpty() || !PilotWeapons.carries(level, part, selected)) {
+                return Double.NaN;
+            }
         }
         Gun gun = null;
         SubLevel gunPart = null;
@@ -112,8 +120,29 @@ final class TurretAim {
         return unwrapped + delta;
     }
 
+    /**
+     * Which way a positive turn of a swivel goes: +1 when it is to the left (a swivel turning about a vertical axis)
+     * or up (about a horizontal axis), -1 when it is right or down. Up is judged from the gun on the turret as built;
+     * without one, +1.
+     */
+    static double positiveWay(ServerLevel level, Direction facing, SubLevel part) {
+        if (facing.getAxis() == Direction.Axis.Y) {
+            return facing == Direction.UP ? 1 : -1;
+        }
+        for (SubLevel p : WariumCompat.parts(level, part)) {
+            Gun gun = gun(level, p);
+            if (gun != null) {
+                // Turning +angle about the axis moves the barrel towards axis x barrel: up when that points up.
+                Vec3 axis = Vec3.atLowerCornerOf(facing.getNormal());
+                double up = axis.cross(gun.dir()).y;
+                return up < 0 ? -1 : 1;
+            }
+        }
+        return 1;
+    }
+
     /** How the main sight may move (see SightMath), in the body's own space; recomputed every second. */
-    private record Frame(UUID body, int freedom, Vec3 axis, Vec3 forward, long time) {
+    private record Frame(UUID body, int freedom, Vec3 axis, Vec3 forward, List<SightMath.Arc> arcs, long time) {
     }
 
     private static final Map<UUID, Frame> FRAMES = new HashMap<>();
@@ -139,6 +168,9 @@ final class TurretAim {
         // Every swivel turning a turret of this walker, its axis brought into the body's space.
         Vec3 first = null;
         boolean several = false;
+        List<SightMath.Arc> arcs = new ArrayList<>();
+        dev.ryanhcode.sable.api.sublevel.SubLevelContainer container =
+                dev.ryanhcode.sable.api.sublevel.SubLevelContainer.getContainer(level);
         for (GunSwivelBlockEntity swivel : GunSwivelBlockEntity.LOADED) {
             if (swivel.getLevel() != level || swivel.turret() == null || !parts.contains(swivel.turret())) {
                 continue;
@@ -149,19 +181,47 @@ final class TurretAim {
             }
             Direction f = swivel.getBlockState().getValue(GunSwivelBlock.FACING);
             Vec3 axis = bodyPose.transformNormalInverse(on.logicalPose().transformNormal(Vec3.atLowerCornerOf(f.getNormal()))).normalize();
+            arcs.add(arc(level, container, swivel, f, on, bodyPose, axis));
             if (first == null) {
                 first = axis;
             } else if (Math.abs(first.dot(axis)) < 0.95) {
                 several = true;
-                break;
             }
         }
         int freedom = several ? SightMath.FREE : first != null ? SightMath.ONE_AXIS : SightMath.FIXED;
         Direction facing = core.getBlockState().getValue(dev.letitwalk.content.WalkerCoreBlock.FACING);
         Frame frame = new Frame(body.getUniqueId(), freedom, first == null ? Vec3.ZERO : first,
-                Vec3.atLowerCornerOf(facing.getNormal()), now);
+                Vec3.atLowerCornerOf(facing.getNormal()), SightMath.merge(arcs), now);
         FRAMES.put(body.getUniqueId(), frame);
         return frame;
+    }
+
+    /**
+     * How far a swivel's guns may turn, in the body's space: about its axis, from the way its gun was built (the gun's
+     * direction in its turret, which lines up with the part under the swivel when the turret is at 0).
+     */
+    private static SightMath.Arc arc(ServerLevel level,
+                                     @Nullable dev.ryanhcode.sable.api.sublevel.SubLevelContainer container,
+                                     GunSwivelBlockEntity swivel, Direction facing, SubLevel on, Pose3dc bodyPose,
+                                     Vec3 axis) {
+        SubLevel turret = container == null ? null : container.getSubLevel(swivel.turret());
+        Vec3 zero = Vec3.ZERO;
+        double sign = 1;
+        if (turret != null) {
+            sign = positiveWay(level, facing, turret);
+            for (SubLevel p : WariumCompat.parts(level, turret)) {
+                Gun gun = gun(level, p);
+                if (gun != null) {
+                    zero = bodyPose.transformNormalInverse(on.logicalPose().transformNormal(gun.dir()));
+                    break;
+                }
+            }
+        }
+        float[] range = swivel.range(sign);
+        if (zero.lengthSqr() < 1.0e-6) {
+            range = new float[]{Float.NEGATIVE_INFINITY, Float.POSITIVE_INFINITY};   // no gun: nothing to hold back
+        }
+        return new SightMath.Arc(axis, zero, range[0], range[1]);
     }
 
     /**
@@ -180,7 +240,7 @@ final class TurretAim {
             Gun cannon = gun(level, part);
             if (cannon != null && cannon.cbc() && rays.size() < MAX_RAYS) {
                 rays.add(new AutopilotNetwork.GunRay(part.getUniqueId(), cannon.muzzle().add(cannon.dir().scale(0.75)),
-                        cannon.dir()));
+                        cannon.dir(), 0f));
             }
             for (BlockPos pos : wariumGuns(level, part)) {
                 if (rays.size() >= MAX_RAYS) {
@@ -188,11 +248,13 @@ final class TurretAim {
                 }
                 Vec3 dir = wariumAim(level, pos);
                 if (dir != null) {
-                    rays.add(new AutopilotNetwork.GunRay(part.getUniqueId(), clearOf(level, pos, dir), dir));
+                    rays.add(new AutopilotNetwork.GunRay(part.getUniqueId(), clearOf(level, pos, dir), dir,
+                            wariumSpeed(level, pos)));
                 }
             }
         }
-        return new AutopilotNetwork.GunSightPayload(frame.body(), frame.freedom(), frame.axis(), frame.forward(), rays);
+        return new AutopilotNetwork.GunSightPayload(frame.body(), frame.freedom(), frame.axis(), frame.forward(), rays,
+                frame.arcs());
     }
 
     /** The walker this structure belongs to, or null. */
@@ -206,7 +268,7 @@ final class TurretAim {
      * The main sight's spot: along the pilot's look as far as the walker's swivels allow (relative to its body), up to
      * {@link #RANGE} blocks away.
      */
-    private static Vec3 lookSpot(ServerLevel level, ServerPlayer player, WalkerCoreBlockEntity core) {
+    static Vec3 lookSpot(ServerLevel level, ServerPlayer player, WalkerCoreBlockEntity core) {
         Vec3 eye = player.getEyePosition();
         // Seated on a structure, the player sits in its plot: bring the eyes out to where they are in the world.
         SubLevel seat = Sable.HELPER.getContaining(level, eye);
@@ -220,11 +282,18 @@ final class TurretAim {
             Pose3dc pose = body.logicalPose();
             dir = SightMath.constrain(dir, pose.transformNormal(frame.forward()), pose.transformNormal(frame.axis()),
                     frame.freedom());
+            dir = SightMath.limit(dir, frame.arcs(), pose::transformNormal);
         }
         Vec3 end = eye.add(dir.scale(RANGE));
-        BlockHitResult hit = level.clip(new ClipContext(eye, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE,
-                player));
-        return hit.getType() == HitResult.Type.MISS ? end : hit.getLocation();
+        // Past the walker's own body and turrets, and back to the world when it hits another structure.
+        Set<UUID> own = new HashSet<>();
+        if (body != null) {
+            for (SubLevel p : WariumCompat.parts(level, WariumCompat.root(level, body))) {
+                own.add(p.getUniqueId());
+            }
+        }
+        Vec3 hit = SightRay.clip(level, eye, end, player, own, SubLevel::logicalPose);
+        return hit == null ? end : hit;
     }
 
     // ---------------------------------------------------------------- Warium guns, for their dots
@@ -235,6 +304,9 @@ final class TurretAim {
     private static final Map<UUID, WariumScan> WARIUM = new HashMap<>();
 
     private static boolean wariumGun(BlockState state) {
+        if (smoke(state)) {
+            return false;   // smoke launchers: where they aim does not matter
+        }
         return state.is(WalkerGuns.SMALL) || state.is(WalkerGuns.MEDIUM) || state.is(WalkerGuns.LARGE)
                 || state.is(WariumCompat.HEAVY) || state.is(WariumCompat.MISSILE)
                 || state.is(WariumCompat.LIGHT) && !BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath().endsWith("_drum");
@@ -292,6 +364,29 @@ final class TurretAim {
         return v.lengthSqr() < 1.0e-6 ? f : v.normalize();
     }
 
+    /**
+     * A Warium gun's muzzle speed in blocks per tick, as its fire script sets it: a base per gun, more per barrel for
+     * cannons, doubled for bullets and shells when Ritchie's Projectile Library is installed (as Warium does). Shell
+     * types differ a little; the middle one is used. 0 if unknown.
+     */
+    private static float wariumSpeed(ServerLevel level, BlockPos pos) {
+        String id = BuiltInRegistries.BLOCK.getKey(level.getBlockState(pos).getBlock()).getPath();
+        BlockEntity be = level.getBlockEntity(pos);
+        double barrels = be == null ? 0 : Math.max(0, be.getPersistentData().getDouble("Barrels"));
+        double mv = net.neoforged.fml.ModList.get().isLoaded("ritchiesprojectilelib") ? 2.0 : 1.0;
+        double speed = switch (id) {
+            case "machine_gun", "heavy_machine_gun", "minigun" -> 9.0 * mv;
+            case "light_machine_gun" -> 7.5 * mv;
+            case "autocannon" -> (4.5 + barrels) * mv;
+            case "light_autocannon", "rotary_auto_cannon" -> (5.0 + barrels / 1.5) * mv;
+            case "battle_cannon_breech", "artillerybreech" -> (3.1 + barrels / 1.25) * mv;
+            case "rocket_pod" -> 6.0;
+            case "large_rocket_pod" -> 5.0;
+            default -> 0.0;
+        };
+        return (float) speed;
+    }
+
     /** A gun's ray starts past its own barrel: the first spot along it that is out of the gun's solid blocks. */
     private static Vec3 clearOf(ServerLevel level, BlockPos gun, Vec3 dir) {
         Vec3 at = Vec3.atCenterOf(gun);
@@ -347,7 +442,7 @@ final class TurretAim {
                 if (breech == null && id.getPath().contains("breech")) {
                     breech = p.immutable();
                 }
-            } else if (warium == null && (state.is(WariumCompat.LIGHT) || state.is(WariumCompat.HEAVY)
+            } else if (warium == null && !smoke(state) && (state.is(WariumCompat.LIGHT) || state.is(WariumCompat.HEAVY)
                     || state.is(WariumCompat.MISSILE) || state.is(WalkerGuns.SMALL) || state.is(WalkerGuns.MEDIUM)
                     || state.is(WalkerGuns.LARGE))) {
                 Direction facing = facing(state);
@@ -381,6 +476,10 @@ final class TurretAim {
             }
         }
         return warium;
+    }
+
+    private static boolean smoke(BlockState state) {
+        return BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath().contains("smoke");
     }
 
     /** Blocks of the cannon itself (not mounts, shells or charges sitting on the turret). */

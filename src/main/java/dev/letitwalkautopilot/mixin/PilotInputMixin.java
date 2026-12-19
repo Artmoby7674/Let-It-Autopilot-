@@ -48,6 +48,14 @@ public abstract class PilotInputMixin {
         if (active == null || mc.player == null || mc.level == null || index < 0) {
             return false;
         }
+        // A selected weapon owns left click: it fires the weapon and nothing else.
+        if (index == 1 && dev.letitwalkautopilot.client.WeaponSelect.armed()) {
+            return true;
+        }
+        // The server's word first (it reads the controller itself); the client's copy can be out of date.
+        if (source != 3 && dev.letitwalkautopilot.network.PilotBindingsClient.bound(index)) {
+            return true;
+        }
         ItemStackHandler frequencies = null;
         if (source == 0 && mc.level.getBlockEntity(active) instanceof PilotControlsBlockEntity controls) {
             frequencies = controls.frequencies;

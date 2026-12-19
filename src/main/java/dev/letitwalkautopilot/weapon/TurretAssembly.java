@@ -14,9 +14,11 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
@@ -32,7 +34,8 @@ import java.util.Set;
  * Splits a gun swivel that sits on a Sable structure into a fixed base and a turning turret part. The turret part is
  * everything built on the swivel's top face, found by flood fill. If that fill reaches back into the structure (the
  * walker core, a leg joint, or the block the swivel stands on) the turret is tied to the body some other way, so the
- * swivel stays whole and rigid. Turrets on turrets work: the new part's own swivels split in turn.
+ * swivel stays whole and rigid. When the block on the swivel's top face is glued (super glue or honey glue), the glue
+ * decides instead: the turret is what that glue holds, so a turret boxed in by the hull still turns. Turrets on turrets work: the new part's own swivels split in turn.
  * Splitting moves blocks, so it is queued and done at the end of the server tick, not while blocks are ticking.
  */
 @EventBusSubscriber(modid = LetItWalkAutopilot.MODID)
@@ -84,6 +87,7 @@ public final class TurretAssembly {
             return;   // nothing to turn, or the turret is part of the body
         }
 
+        int[] limits = level.getBlockEntity(pos) instanceof GunSwivelBlockEntity whole ? whole.limits() : null;
         // The head goes with the turret; the base is put back in the structure afterwards.
         BlockState head = state.setValue(GunSwivelBlock.PART, GunSwivelBlock.Part.HEAD);
         level.setBlock(pos, head, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
@@ -99,6 +103,9 @@ public final class TurretAssembly {
         level.setBlock(pos, state.setValue(GunSwivelBlock.PART, GunSwivelBlock.Part.BASE), Block.UPDATE_ALL);
         if (level.getBlockEntity(pos) instanceof GunSwivelBlockEntity base) {
             base.linkTo(part, headPos);
+            if (limits != null) {
+                base.setLimits(limits);   // the base is a new block entity: keep the angle limits set before
+            }
         }
         LetItWalkAutopilot.LOGGER.info("Gun swivel at {} turns a turret of {} blocks", pos, turret.size());
     }
@@ -111,6 +118,17 @@ public final class TurretAssembly {
         BlockPos below = swivel.relative(up.getOpposite());
         if (level.getBlockState(start).isAir()) {
             return null;
+        }
+        Set<BlockPos> glued = glued(level, swivel, start, limit);
+        if (glued != null) {
+            // Glue on the turret says exactly what turns, even when the turret touches the hull around it.
+            for (BlockPos p : glued) {
+                BlockState s = level.getBlockState(p);
+                if (p.equals(below) || s.getBlock() instanceof WalkerCoreBlock || s.getBlock() instanceof LegJointBlock) {
+                    return null;   // the same glue holds it to the body
+                }
+            }
+            return glued;
         }
         Set<BlockPos> seen = new HashSet<>();
         seen.add(swivel);
@@ -133,6 +151,50 @@ public final class TurretAssembly {
                 BlockPos next = at.relative(d);
                 if (inside(box, next) && seen.add(next)) {
                     queue.add(next);
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * The blocks held by the glue on the swivel's top block, with glue boxes that overlap counted as one, or null
+     * when that block is not glued. The swivel itself is left out.
+     */
+    private static Set<BlockPos> glued(ServerLevel level, BlockPos swivel, BlockPos start, int limit) {
+        List<AABB> boxes = new ArrayList<>();
+        for (Entity e : level.getEntities((Entity) null, new AABB(start).inflate(64), GlueCarry::isGlue)) {
+            boxes.add(e.getBoundingBox().deflate(1.0e-3));
+        }
+        List<AABB> group = new ArrayList<>();
+        for (AABB b : boxes) {
+            if (b.contains(start.getCenter())) {
+                group.add(b);
+            }
+        }
+        if (group.isEmpty()) {
+            return null;
+        }
+        boxes.removeAll(group);
+        for (int i = 0; i < group.size(); i++) {
+            AABB g = group.get(i);
+            for (java.util.Iterator<AABB> it = boxes.iterator(); it.hasNext(); ) {
+                AABB b = it.next();
+                if (b.intersects(g)) {
+                    group.add(b);
+                    it.remove();
+                }
+            }
+        }
+        Set<BlockPos> out = new LinkedHashSet<>();
+        for (AABB box : group) {
+            for (BlockPos p : BlockPos.betweenClosed(BlockPos.containing(box.minX, box.minY, box.minZ),
+                    BlockPos.containing(box.maxX, box.maxY, box.maxZ))) {
+                if (box.contains(p.getCenter()) && !p.equals(swivel) && !level.getBlockState(p).isAir()) {
+                    out.add(p.immutable());
+                    if (out.size() > limit) {
+                        return Set.of();
+                    }
                 }
             }
         }

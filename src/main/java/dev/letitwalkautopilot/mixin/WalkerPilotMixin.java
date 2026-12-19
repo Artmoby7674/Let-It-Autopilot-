@@ -16,5 +16,6 @@ public abstract class WalkerPilotMixin {
     private static void letitwalkAutopilot$heard(WalkerControlPayload msg, ServerPlayer player, WalkerCoreBlockEntity core,
                                                  CallbackInfo ci) {
         WalkerPilots.heard(core, player);
+        dev.letitwalkautopilot.weapon.PilotBindings.heard(msg, player);
     }
 }

@@ -9,14 +9,16 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
 /**
- * WariumCE's cannons and rocket pods fire when a neighbour change finds them powered. The autopilot fires one by
+ * WariumCE's cannons, rocket pods and spear missile hardpoints fire when a neighbour change finds them powered. The autopilot fires one by
  * holding it powered and sending it a neighbour change, so it needs no wiring. Inert without WariumCE.
  */
 @Mixin(targets = {
         "com.wariumce.block.BattleCannonBreechBlock",
         "com.wariumce.block.ArtillerybreechBlock",
         "com.wariumce.block.RocketPodBlock",
-        "com.wariumce.block.LargeRocketPodBlock"
+        "com.wariumce.block.LargeRocketPodBlock",
+        "com.wariumce.block.StrikeSpearMissileHardpointBlock",
+        "com.wariumce.block.RadarSpearMissileHardpointBlock"
 }, remap = false)
 public abstract class WariumPulseFireMixin {
 

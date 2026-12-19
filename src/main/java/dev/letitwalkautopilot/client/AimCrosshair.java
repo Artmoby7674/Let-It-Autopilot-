@@ -1,49 +1,60 @@
 package dev.letitwalkautopilot.client;
 
 import dev.letitwalkautopilot.LetItWalkAutopilot;
-import net.minecraft.client.CameraType;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.world.level.ClipContext;
-import net.minecraft.world.phys.BlockHitResult;
-import net.minecraft.world.phys.HitResult;
-import net.minecraft.world.phys.Vec3;
-import net.neoforged.api.distmarker.Dist;
-import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.neoforge.client.event.RenderGuiEvent;
-import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
-import net.minecraft.client.Camera;
 import dev.letitwalkautopilot.network.AutopilotNetwork;
 import dev.letitwalkautopilot.network.GunSight;
+import dev.letitwalkautopilot.util.SightMath;
+import dev.letitwalkautopilot.util.SightRay;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.companion.math.Pose3dc;
 import dev.ryanhcode.sable.sublevel.ClientSubLevel;
+import dev.ryanhcode.sable.sublevel.SubLevel;
+import net.minecraft.client.Camera;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.world.phys.Vec3;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RenderGuiEvent;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.joml.Quaternionf;
 import org.joml.Vector2f;
 import org.joml.Vector3f;
-import dev.letitwalkautopilot.util.SightMath;
 import org.joml.Vector4f;
 
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
 /**
- * In third person (where Minecraft hides its crosshair) a "> ° <" marks a spot, placed on screen where that spot is
- * seen from the camera. While piloting a walker it is the goal for its guns: the pilot's look, but only moving the
- * ways the walker's gun swivels allow between them, relative to its body (no swivels: straight ahead). With two guns
- * or more, a small "." also shows where each gun's shots would go. Otherwise the marker is where the player looks.
- * Up to {@link #RANGE} blocks.
+ * A "> ° <" marks a spot, placed on screen where that spot is seen from the camera. While piloting a walker (in first
+ * or third person) it is the goal for its guns: the pilot's look, but only moving the ways the walker's gun swivels
+ * allow between them, relative to its body (no swivels: straight ahead). Each gun also gets a small "." where its
+ * shell would land. When not piloting, the marker shows in third person only (where Minecraft hides its crosshair) and
+ * is where the player looks. Sights see through the walker's own structures. Up to {@link #RANGE} blocks.
  */
 @EventBusSubscriber(modid = LetItWalkAutopilot.MODID, value = Dist.CLIENT)
 public final class AimCrosshair {
     private static final double RANGE = 256;
     private static final String MARK = "> ° <";
     private static final String DOT = ".";
-    private static final java.util.List<Vector2f> dots = new java.util.ArrayList<>();
+    /** Longest a shell is followed, in ticks. */
+    private static final int MAX_TICKS = 400;
+
+    /** Where each gun's shell lands, in the world (worked out each tick). */
+    private static final List<Vec3> landings = new ArrayList<>();
+    /** The landing spots on screen, from -1 to 1 on both axes (y up). */
+    private static final List<Vector2f> dots = new ArrayList<>();
 
     private static boolean visible;
-    /** The spot on screen, from -1 to 1 on both axes (y up). */
+    /** The main spot on screen, from -1 to 1 on both axes (y up). */
     private static float ndcX;
     private static float ndcY;
 
@@ -59,7 +70,9 @@ public final class AimCrosshair {
         dots.clear();
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer player = mc.player;
-        if (player == null || mc.level == null || mc.options.getCameraType() == CameraType.FIRST_PERSON) {
+        AutopilotNetwork.GunSightPayload sight = GunSight.current();
+        // Only while piloting a walker (on foot, Minecraft's own crosshair is enough).
+        if (player == null || mc.level == null || sight == null || !dev.letitwalk.client.PilotInput.isActive()) {
             return;
         }
         float partial = event.getPartialTick().getGameTimeDeltaPartialTick(true);
@@ -70,43 +83,103 @@ public final class AimCrosshair {
         }
         Vec3 dir = player.getViewVector(partial);
         // Piloting: the pilot's look, but only the ways the walker's swivels let its guns turn (relative to its body).
-        AutopilotNetwork.GunSightPayload sight = GunSight.current();
         SubLevelContainer container = SubLevelContainer.getContainer(mc.level);
         if (sight != null && container != null && container.getSubLevel(sight.body()) instanceof ClientSubLevel body) {
             Pose3dc pose = body.renderPose(partial);
             dir = SightMath.constrain(dir, pose.transformNormal(sight.forward()), pose.transformNormal(sight.axis()),
                     sight.freedom());
+            dir = SightMath.limit(dir, sight.arcs(), pose::transformNormal);
         }
         Camera camera = event.getCamera();
-        Vector2f main = project(event, camera, spot(mc, player, eye, dir));
+        Vector2f main = project(event, camera, spot(mc, player, eye, dir, own(sight), partial));
         visible = main != null;
         if (main != null) {
             ndcX = main.x;
             ndcY = main.y;
         }
-        // Two guns or more: a dot where each one's shots would go.
-        dots.clear();
-        if (sight != null && container != null && sight.guns().size() >= 2) {
-            for (AutopilotNetwork.GunRay ray : sight.guns()) {
-                if (container.getSubLevel(ray.part()) instanceof ClientSubLevel part) {
-                    Pose3dc pose = part.renderPose(partial);
-                    Vec3 from = pose.transformPosition(ray.origin());
-                    Vec3 along = pose.transformNormal(ray.dir()).normalize();
-                    Vector2f dot = project(event, camera, spot(mc, player, from, along));
-                    if (dot != null) {
-                        dots.add(dot);
-                    }
+        for (Vec3 point : landings) {
+            Vector2f dot = project(event, camera, point);
+            if (dot != null) {
+                dots.add(dot);
+            }
+        }
+    }
+
+    /** Works out where every gun's shell lands, once a tick (the dots are only placed on screen each frame). */
+    @SubscribeEvent
+    public static void onClientTick(ClientTickEvent.Post event) {
+        landings.clear();
+        Minecraft mc = Minecraft.getInstance();
+        LocalPlayer player = mc.player;
+        AutopilotNetwork.GunSightPayload sight = GunSight.current();
+        if (player == null || mc.level == null || sight == null) {
+            return;
+        }
+        SubLevelContainer container = SubLevelContainer.getContainer(mc.level);
+        if (container == null) {
+            return;
+        }
+        Set<UUID> own = own(sight);
+        for (AutopilotNetwork.GunRay ray : sight.guns()) {
+            if (container.getSubLevel(ray.part()) instanceof ClientSubLevel part) {
+                Pose3dc pose = part.logicalPose();
+                fly(mc, player, pose.transformPosition(ray.origin()), pose.transformNormal(ray.dir()).normalize(),
+                        ray.speed(), own);
+            }
+        }
+    }
+
+    /**
+     * Follows a shell like Minecraft moves an arrow (each tick: move, lose 1% of its speed, fall 0.05) and marks where
+     * it lands. With no known speed, a straight line up to {@link #RANGE} blocks.
+     */
+    private static void fly(Minecraft mc, LocalPlayer player, Vec3 from, Vec3 dir, float speed, Set<UUID> own) {
+        boolean straight = speed <= 0f;
+        Vec3 pos = from;
+        Vec3 vel = dir.scale(straight ? 4.0 : speed);
+        double travelled = 0;
+        int minY = mc.level.getMinBuildHeight() - 16;
+        for (int tick = 0; tick < MAX_TICKS; tick++) {
+            Vec3 next = pos.add(vel);
+            Vec3 hit = SightRay.clip(mc.level, pos, next, player, own, SubLevel::logicalPose);
+            if (hit != null) {
+                landings.add(hit);
+                return;
+            }
+            travelled += vel.length();
+            pos = next;
+            if (straight) {
+                if (travelled >= RANGE) {
+                    landings.add(pos);
+                    return;
+                }
+            } else {
+                vel = vel.scale(0.99).add(0, -0.05, 0);
+                if (pos.y < minY) {
+                    return;
                 }
             }
         }
     }
 
-    /** Where a ray first hits a block, or its end {@link #RANGE} blocks away. */
-    private static Vec3 spot(Minecraft mc, LocalPlayer player, Vec3 from, Vec3 dir) {
+    /** Where a ray first hits a block (past the walker's own structures), or its end {@link #RANGE} blocks away. */
+    private static Vec3 spot(Minecraft mc, LocalPlayer player, Vec3 from, Vec3 dir, Set<UUID> own, float partial) {
         Vec3 end = from.add(dir.scale(RANGE));
-        BlockHitResult hit = mc.level.clip(new ClipContext(from, end, ClipContext.Block.COLLIDER,
-                ClipContext.Fluid.NONE, player));
-        return hit.getType() == HitResult.Type.MISS ? end : hit.getLocation();
+        Vec3 hit = SightRay.clip(mc.level, from, end, player, own,
+                sub -> sub instanceof ClientSubLevel c ? c.renderPose(partial) : sub.logicalPose());
+        return hit == null ? end : hit;
+    }
+
+    /** The walker's own structures (body and turrets), which sights see through. */
+    private static Set<UUID> own(AutopilotNetwork.GunSightPayload sight) {
+        Set<UUID> own = new HashSet<>();
+        if (sight != null) {
+            own.add(sight.body());
+            for (AutopilotNetwork.GunRay ray : sight.guns()) {
+                own.add(ray.part());
+            }
+        }
+        return own;
     }
 
     /**
@@ -131,8 +204,7 @@ public final class AimCrosshair {
     @SubscribeEvent
     public static void onRenderGui(RenderGuiEvent.Post event) {
         Minecraft mc = Minecraft.getInstance();
-        if ((!visible && dots.isEmpty()) || mc.options.hideGui || mc.screen != null
-                || mc.options.getCameraType() == CameraType.FIRST_PERSON) {
+        if ((!visible && dots.isEmpty()) || mc.options.hideGui || mc.screen != null) {
             return;
         }
         GuiGraphics g = event.getGuiGraphics();

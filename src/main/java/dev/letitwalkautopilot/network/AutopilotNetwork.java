@@ -35,6 +35,18 @@ public final class AutopilotNetwork {
         registrar.playToServer(SavePlanPayload.TYPE, SavePlanPayload.CODEC, AutopilotNetwork::handleSavePlan);
         registrar.playToClient(GunSightPayload.TYPE, GunSightPayload.CODEC,
                 (payload, context) -> context.enqueueWork(() -> GunSight.receive(payload)));
+        registrar.playToClient(PilotBindingsPayload.TYPE, PilotBindingsPayload.CODEC,
+                (payload, context) -> context.enqueueWork(() -> PilotBindingsClient.receive(payload)));
+        registrar.playToClient(WeaponListPayload.TYPE, WeaponListPayload.CODEC,
+                (payload, context) -> context.enqueueWork(() -> WeaponListClient.receive(payload)));
+        registrar.playToServer(WeaponFirePayload.TYPE, WeaponFirePayload.CODEC,
+                (payload, context) -> context.enqueueWork(() -> {
+                    if (context.player() instanceof net.minecraft.server.level.ServerPlayer sp) {
+                        dev.letitwalkautopilot.weapon.PilotWeapons.choose(sp, payload.id(), payload.held());
+                    }
+                }));
+        registrar.playToClient(LockPayload.TYPE, LockPayload.CODEC,
+                (payload, context) -> context.enqueueWork(() -> LockClient.receive(payload)));
         registrar.playToServer(SetAntAddressPayload.TYPE, SetAntAddressPayload.CODEC,
                 AutopilotNetwork::handleSetAntAddress);
     }
@@ -45,13 +57,21 @@ public final class AutopilotNetwork {
             ByteBufCodecs.DOUBLE, net.minecraft.world.phys.Vec3::z,
             net.minecraft.world.phys.Vec3::new);
 
+    private static final StreamCodec<ByteBuf, dev.letitwalkautopilot.util.SightMath.Arc> ARC = StreamCodec.composite(
+            VEC3, dev.letitwalkautopilot.util.SightMath.Arc::axis,
+            VEC3, dev.letitwalkautopilot.util.SightMath.Arc::zero,
+            ByteBufCodecs.FLOAT, dev.letitwalkautopilot.util.SightMath.Arc::lo,
+            ByteBufCodecs.FLOAT, dev.letitwalkautopilot.util.SightMath.Arc::hi,
+            dev.letitwalkautopilot.util.SightMath.Arc::new);
+
     /**
      * The pilot's walker's sights (sent to the pilot a few times a second). The main sight follows the pilot's look as
      * far as the walker's swivels allow ({@code freedom}, {@code axis} and {@code forward} in the body's own space, see
      * SightMath); each gun is a ray in the space of the part it sits on.
      */
     public record GunSightPayload(java.util.UUID body, int freedom, net.minecraft.world.phys.Vec3 axis,
-                                  net.minecraft.world.phys.Vec3 forward, java.util.List<GunRay> guns)
+                                  net.minecraft.world.phys.Vec3 forward, java.util.List<GunRay> guns,
+                                  java.util.List<dev.letitwalkautopilot.util.SightMath.Arc> arcs)
             implements CustomPacketPayload {
         public static final Type<GunSightPayload> TYPE =
                 new Type<>(ResourceLocation.fromNamespaceAndPath(MODID, "gun_sight"));
@@ -62,6 +82,7 @@ public final class AutopilotNetwork {
                 VEC3, GunSightPayload::axis,
                 VEC3, GunSightPayload::forward,
                 GunRay.CODEC.apply(ByteBufCodecs.list(64)), GunSightPayload::guns,
+                ARC.apply(ByteBufCodecs.list(16)), GunSightPayload::arcs,
                 GunSightPayload::new);
 
         @Override
@@ -70,13 +91,99 @@ public final class AutopilotNetwork {
         }
     }
 
-    /** Where one gun points: from {@code origin} (just past its muzzle) along {@code dir}, in its part's space. */
-    public record GunRay(java.util.UUID part, net.minecraft.world.phys.Vec3 origin, net.minecraft.world.phys.Vec3 dir) {
+    /** Which of the pilot's redstone keys have a frequency on their controller (bit i = key i). */
+    public record PilotBindingsPayload(int mask) implements CustomPacketPayload {
+        public static final Type<PilotBindingsPayload> TYPE =
+                new Type<>(ResourceLocation.fromNamespaceAndPath(MODID, "pilot_bindings"));
+
+        public static final StreamCodec<ByteBuf, PilotBindingsPayload> CODEC = StreamCodec.composite(
+                ByteBufCodecs.VAR_INT, PilotBindingsPayload::mask,
+                PilotBindingsPayload::new);
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    /**
+     * Where one gun points: from {@code origin} (just past its muzzle) along {@code dir}, in its part's space.
+     * {@code speed}: its shell's muzzle speed in blocks per tick (falling like an arrow), or 0 when unknown (drawn as a
+     * straight line).
+     */
+    public record GunRay(java.util.UUID part, net.minecraft.world.phys.Vec3 origin, net.minecraft.world.phys.Vec3 dir,
+                         float speed) {
         public static final StreamCodec<ByteBuf, GunRay> CODEC = StreamCodec.composite(
                 net.minecraft.core.UUIDUtil.STREAM_CODEC, GunRay::part,
                 VEC3, GunRay::origin,
                 VEC3, GunRay::dir,
+                ByteBufCodecs.FLOAT, GunRay::speed,
                 GunRay::new);
+    }
+
+    /**
+     * The pilot's target lock: {@code kind} 0 none, 1 the entity {@code entity} (network id), 2 the spot
+     * {@code local} of the structure {@code sub}.
+     */
+    public record LockPayload(int kind, int entity, java.util.UUID sub, net.minecraft.world.phys.Vec3 local)
+            implements CustomPacketPayload {
+        public static final LockPayload NONE = new LockPayload(0, 0, new java.util.UUID(0, 0),
+                net.minecraft.world.phys.Vec3.ZERO);
+        public static final Type<LockPayload> TYPE =
+                new Type<>(ResourceLocation.fromNamespaceAndPath(MODID, "target_lock"));
+
+        public static final StreamCodec<ByteBuf, LockPayload> CODEC = StreamCodec.composite(
+                ByteBufCodecs.VAR_INT, LockPayload::kind,
+                ByteBufCodecs.VAR_INT, LockPayload::entity,
+                net.minecraft.core.UUIDUtil.STREAM_CODEC, LockPayload::sub,
+                VEC3, LockPayload::local,
+                LockPayload::new);
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    public static final int MAX_WEAPON_GROUPS = 32;
+
+    /** One kind of weapon on the pilot's walker: its block id and how many the walker has. */
+    public record WeaponGroup(String id, int count) {
+        public static final StreamCodec<ByteBuf, WeaponGroup> CODEC = StreamCodec.composite(
+                ByteBufCodecs.stringUtf8(128), WeaponGroup::id,
+                ByteBufCodecs.VAR_INT, WeaponGroup::count,
+                WeaponGroup::new);
+    }
+
+    /** The weapons of the walker the player pilots, by kind (sent when they change). */
+    public record WeaponListPayload(java.util.List<WeaponGroup> groups) implements CustomPacketPayload {
+        public static final Type<WeaponListPayload> TYPE =
+                new Type<>(ResourceLocation.fromNamespaceAndPath(MODID, "weapon_list"));
+
+        public static final StreamCodec<ByteBuf, WeaponListPayload> CODEC = StreamCodec.composite(
+                WeaponGroup.CODEC.apply(ByteBufCodecs.list(MAX_WEAPON_GROUPS)), WeaponListPayload::groups,
+                WeaponListPayload::new);
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    /** The pilot's selected weapon kind ("" for None) and whether they hold left click (sent when either changes). */
+    public record WeaponFirePayload(String id, boolean held) implements CustomPacketPayload {
+        public static final Type<WeaponFirePayload> TYPE =
+                new Type<>(ResourceLocation.fromNamespaceAndPath(MODID, "weapon_fire"));
+
+        public static final StreamCodec<ByteBuf, WeaponFirePayload> CODEC = StreamCodec.composite(
+                ByteBufCodecs.stringUtf8(128), WeaponFirePayload::id,
+                ByteBufCodecs.BOOL, WeaponFirePayload::held,
+                WeaponFirePayload::new);
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
     }
 
     /** Sets a Courier Ant's home frogport address, from its screen. */

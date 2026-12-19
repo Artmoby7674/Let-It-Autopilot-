@@ -156,7 +156,7 @@ public final class GlueCarry {
         return honey() != null && honey().isInstance(e);
     }
 
-    private static boolean isGlue(Entity e) {
+    public static boolean isGlue(Entity e) {
         return e instanceof SuperGlueEntity || (honey() != null && honey().isInstance(e));
     }
 

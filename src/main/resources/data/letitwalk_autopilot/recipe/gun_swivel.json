@@ -1,0 +1,15 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "A",
+    "B",
+    "C"
+  ],
+  "key": {
+    "A": { "item": "let_it_walk:klaxium_ingot" },
+    "B": { "item": "let_it_walk:articulation_unit" },
+    "C": { "item": "create:shaft" }
+  },
+  "result": { "id": "letitwalk_autopilot:gun_swivel", "count": 1 }
+}

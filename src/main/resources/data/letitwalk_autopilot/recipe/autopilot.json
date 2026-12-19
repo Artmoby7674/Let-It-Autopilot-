@@ -1,0 +1,19 @@
+{
+  "neoforge:conditions": [
+    { "type": "neoforge:mod_loaded", "modid": "simulated" }
+  ],
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "CAC",
+    "DBD",
+    "CDC"
+  ],
+  "key": {
+    "A": { "item": "let_it_walk:stabilization_module" },
+    "B": { "item": "simulated:gyroscopic_mechanism" },
+    "C": { "item": "let_it_walk:klaxium_ingot" },
+    "D": { "item": "let_it_walk:klaxium_casing" }
+  },
+  "result": { "id": "letitwalk_autopilot:autopilot", "count": 1 }
+}

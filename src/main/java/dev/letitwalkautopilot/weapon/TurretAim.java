@@ -23,6 +23,12 @@ import org.jetbrains.annotations.Nullable;
 import org.joml.Quaterniond;
 import org.joml.Vector3d;
 
+import dev.letitwalkautopilot.network.AutopilotNetwork;
+import dev.letitwalkautopilot.util.SightMath;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -44,7 +50,7 @@ final class TurretAim {
     private static final String CBC = "createbigcannons";
 
     /** A gun on a turret part: its centre, the way it fires and its muzzle end, in the part's own (plot) space. */
-    private record Gun(Vec3 at, Vec3 dir, Vec3 muzzle) {
+    private record Gun(Vec3 at, Vec3 dir, Vec3 muzzle, boolean cbc) {
     }
 
     private record Scan(long time, @Nullable Gun gun) {
@@ -63,7 +69,8 @@ final class TurretAim {
                       double commanded) {
         // The autopilot's target if it is shooting at something, otherwise where the pilot looks.
         Vec3 auto = WalkerGuns.target(level, WariumCompat.root(level, parent));
-        ServerPlayer pilot = auto == null ? pilot(level, parent) : null;
+        WalkerCoreBlockEntity core = auto == null ? core(level, parent) : null;
+        ServerPlayer pilot = core == null ? null : WalkerPilots.pilot(level, core);
         if (auto == null && pilot == null) {
             return Double.NaN;
         }
@@ -79,7 +86,7 @@ final class TurretAim {
         if (gun == null) {
             return Double.NaN;
         }
-        Vec3 target = auto != null ? auto : lookSpot(level, pilot);
+        Vec3 target = auto != null ? auto : lookSpot(level, pilot, core);
 
         Pose3dc parentPose = parent.logicalPose();
         Pose3dc gunPose = gunPart.logicalPose();
@@ -105,53 +112,197 @@ final class TurretAim {
         return unwrapped + delta;
     }
 
-    /**
-     * Where a walker's guns point, for its pilot's reticle: the gun on the highest turret (or on the body), as a ray
-     * from just past its muzzle along its barrel, in that part's own space. With no gun, the walker's forward
-     * direction (the client draws that from the pilot's eyes). Null if the walker is not on a structure.
-     */
+    /** How the main sight may move (see SightMath), in the body's own space; recomputed every second. */
+    private record Frame(UUID body, int freedom, Vec3 axis, Vec3 forward, long time) {
+    }
+
+    private static final Map<UUID, Frame> FRAMES = new HashMap<>();
+    private static final long FRAME_TTL = 20;
+    private static final int MAX_RAYS = 64;
+
     @Nullable
-    static dev.letitwalkautopilot.network.AutopilotNetwork.GunSightPayload sight(ServerLevel level,
-                                                                                    WalkerCoreBlockEntity core) {
+    private static Frame frame(ServerLevel level, WalkerCoreBlockEntity core) {
         SubLevel body = Sable.HELPER.getContaining(level, core.getBlockPos());
         if (body == null) {
             return null;
         }
-        SubLevel root = WariumCompat.root(level, body);
-        List<SubLevel> parts = WariumCompat.parts(level, root);
-        for (int i = parts.size() - 1; i >= 0; i--) {
-            Gun gun = gun(level, parts.get(i));
-            if (gun != null) {
-                Vec3 start = gun.muzzle().add(gun.dir().scale(0.75));
-                return new dev.letitwalkautopilot.network.AutopilotNetwork.GunSightPayload(parts.get(i).getUniqueId(),
-                        true, start, gun.dir());
+        long now = level.getGameTime();
+        Frame cached = FRAMES.get(body.getUniqueId());
+        if (cached != null && now - cached.time() < FRAME_TTL && now >= cached.time()) {
+            return cached;
+        }
+        Pose3dc bodyPose = body.logicalPose();
+        Set<UUID> parts = new HashSet<>();
+        for (SubLevel p : WariumCompat.parts(level, WariumCompat.root(level, body))) {
+            parts.add(p.getUniqueId());
+        }
+        // Every swivel turning a turret of this walker, its axis brought into the body's space.
+        Vec3 first = null;
+        boolean several = false;
+        for (GunSwivelBlockEntity swivel : GunSwivelBlockEntity.LOADED) {
+            if (swivel.getLevel() != level || swivel.turret() == null || !parts.contains(swivel.turret())) {
+                continue;
+            }
+            SubLevel on = Sable.HELPER.getContaining(level, swivel.getBlockPos());
+            if (on == null || !parts.contains(on.getUniqueId())) {
+                continue;
+            }
+            Direction f = swivel.getBlockState().getValue(GunSwivelBlock.FACING);
+            Vec3 axis = bodyPose.transformNormalInverse(on.logicalPose().transformNormal(Vec3.atLowerCornerOf(f.getNormal()))).normalize();
+            if (first == null) {
+                first = axis;
+            } else if (Math.abs(first.dot(axis)) < 0.95) {
+                several = true;
+                break;
             }
         }
-        Direction forward = core.getBlockState().getValue(dev.letitwalk.content.WalkerCoreBlock.FACING);
-        return new dev.letitwalkautopilot.network.AutopilotNetwork.GunSightPayload(body.getUniqueId(), false,
-                Vec3.ZERO, Vec3.atLowerCornerOf(forward.getNormal()));
+        int freedom = several ? SightMath.FREE : first != null ? SightMath.ONE_AXIS : SightMath.FIXED;
+        Direction facing = core.getBlockState().getValue(dev.letitwalk.content.WalkerCoreBlock.FACING);
+        Frame frame = new Frame(body.getUniqueId(), freedom, first == null ? Vec3.ZERO : first,
+                Vec3.atLowerCornerOf(facing.getNormal()), now);
+        FRAMES.put(body.getUniqueId(), frame);
+        return frame;
     }
 
-    /** The player piloting the walker this structure belongs to, or null. */
+    /**
+     * The pilot's sights: the main sight's freedom, and a ray for every gun on the walker (in its part's space, from
+     * just past its muzzle). Null if the walker is not on a structure.
+     */
     @Nullable
-    private static ServerPlayer pilot(ServerLevel level, SubLevel parent) {
-        SubLevel root = WariumCompat.root(level, parent);
-        WalkerCoreBlockEntity core = PlotScan.find(root, WalkerCoreBlockEntity.class, WalkerCoreBlockEntity::isAssembled);
-        return core == null ? null : WalkerPilots.pilot(level, core);
+    static AutopilotNetwork.GunSightPayload sight(ServerLevel level, WalkerCoreBlockEntity core) {
+        Frame frame = frame(level, core);
+        if (frame == null) {
+            return null;
+        }
+        SubLevel body = Sable.HELPER.getContaining(level, core.getBlockPos());
+        List<AutopilotNetwork.GunRay> rays = new ArrayList<>();
+        for (SubLevel part : WariumCompat.parts(level, WariumCompat.root(level, body))) {
+            Gun cannon = gun(level, part);
+            if (cannon != null && cannon.cbc() && rays.size() < MAX_RAYS) {
+                rays.add(new AutopilotNetwork.GunRay(part.getUniqueId(), cannon.muzzle().add(cannon.dir().scale(0.75)),
+                        cannon.dir()));
+            }
+            for (BlockPos pos : wariumGuns(level, part)) {
+                if (rays.size() >= MAX_RAYS) {
+                    break;
+                }
+                Vec3 dir = wariumAim(level, pos);
+                if (dir != null) {
+                    rays.add(new AutopilotNetwork.GunRay(part.getUniqueId(), clearOf(level, pos, dir), dir));
+                }
+            }
+        }
+        return new AutopilotNetwork.GunSightPayload(frame.body(), frame.freedom(), frame.axis(), frame.forward(), rays);
     }
 
-    /** What the pilot is looking at, up to {@link #RANGE} blocks away. */
-    private static Vec3 lookSpot(ServerLevel level, ServerPlayer player) {
+    /** The walker this structure belongs to, or null. */
+    @Nullable
+    private static WalkerCoreBlockEntity core(ServerLevel level, SubLevel parent) {
+        SubLevel root = WariumCompat.root(level, parent);
+        return PlotScan.find(root, WalkerCoreBlockEntity.class, WalkerCoreBlockEntity::isAssembled);
+    }
+
+    /**
+     * The main sight's spot: along the pilot's look as far as the walker's swivels allow (relative to its body), up to
+     * {@link #RANGE} blocks away.
+     */
+    private static Vec3 lookSpot(ServerLevel level, ServerPlayer player, WalkerCoreBlockEntity core) {
         Vec3 eye = player.getEyePosition();
         // Seated on a structure, the player sits in its plot: bring the eyes out to where they are in the world.
         SubLevel seat = Sable.HELPER.getContaining(level, eye);
         if (seat != null) {
             eye = seat.logicalPose().transformPosition(eye);
         }
-        Vec3 end = eye.add(player.getViewVector(1f).scale(RANGE));
+        Vec3 dir = player.getViewVector(1f);
+        Frame frame = frame(level, core);
+        SubLevel body = Sable.HELPER.getContaining(level, core.getBlockPos());
+        if (frame != null && body != null) {
+            Pose3dc pose = body.logicalPose();
+            dir = SightMath.constrain(dir, pose.transformNormal(frame.forward()), pose.transformNormal(frame.axis()),
+                    frame.freedom());
+        }
+        Vec3 end = eye.add(dir.scale(RANGE));
         BlockHitResult hit = level.clip(new ClipContext(eye, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE,
                 player));
         return hit.getType() == HitResult.Type.MISS ? end : hit.getLocation();
+    }
+
+    // ---------------------------------------------------------------- Warium guns, for their dots
+
+    private record WariumScan(long time, List<BlockPos> guns) {
+    }
+
+    private static final Map<UUID, WariumScan> WARIUM = new HashMap<>();
+
+    private static boolean wariumGun(BlockState state) {
+        return state.is(WalkerGuns.SMALL) || state.is(WalkerGuns.MEDIUM) || state.is(WalkerGuns.LARGE)
+                || state.is(WariumCompat.HEAVY) || state.is(WariumCompat.MISSILE)
+                || state.is(WariumCompat.LIGHT) && !BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath().endsWith("_drum");
+    }
+
+    private static List<BlockPos> wariumGuns(ServerLevel level, SubLevel part) {
+        long now = level.getGameTime();
+        WariumScan scan = WARIUM.get(part.getUniqueId());
+        if (scan != null && now - scan.time() < GUN_SCAN && now >= scan.time()) {
+            return scan.guns();
+        }
+        List<BlockPos> found = new ArrayList<>();
+        if (WariumCompat.present()) {
+            BoundingBox3ic box = part.getPlot().getBoundingBox();
+            for (BlockPos p : BlockPos.betweenClosed(box.minX(), box.minY(), box.minZ(), box.maxX(), box.maxY(), box.maxZ())) {
+                BlockState state = level.getBlockState(p);
+                if (!state.isAir() && wariumGun(state) && facing(state) != null) {
+                    found.add(p.immutable());
+                }
+            }
+        }
+        WARIUM.put(part.getUniqueId(), new WariumScan(now, found));
+        return found;
+    }
+
+    /** Where a Warium gun fires, in its plot: its facing, turned by its own aim (X / Z / Pitch) as Warium does. */
+    @Nullable
+    private static Vec3 wariumAim(ServerLevel level, BlockPos pos) {
+        BlockState state = level.getBlockState(pos);
+        Direction facing = facing(state);
+        if (facing == null) {
+            return null;
+        }
+        Vec3 f = Vec3.atLowerCornerOf(facing.getNormal());
+        BlockEntity be = level.getBlockEntity(pos);
+        if (be == null || !facing.getAxis().isHorizontal()) {
+            return f;
+        }
+        CompoundTag data = be.getPersistentData();
+        double x = data.getDouble("X");
+        double z = data.getDouble("Z");
+        double pitch = 0;
+        double vx = 0;
+        double vz = 0;
+        if (Math.abs(f.x - x) < 1 || Math.abs(f.z - z) < 1) {
+            pitch = data.getDouble("Pitch");
+            vx = x + f.x;
+            vz = z + f.z;
+        }
+        if (vx * vz == 0) {
+            vx = f.x;
+            vz = f.z;
+        }
+        Vec3 v = new Vec3(vx, pitch, vz);
+        return v.lengthSqr() < 1.0e-6 ? f : v.normalize();
+    }
+
+    /** A gun's ray starts past its own barrel: the first spot along it that is out of the gun's solid blocks. */
+    private static Vec3 clearOf(ServerLevel level, BlockPos gun, Vec3 dir) {
+        Vec3 at = Vec3.atCenterOf(gun);
+        for (int i = 1; i <= 40; i++) {
+            Vec3 p = at.add(dir.scale(i * 0.25));
+            BlockPos b = BlockPos.containing(p);
+            if (!b.equals(gun) && level.getBlockState(b).isAir()) {
+                return p;
+            }
+        }
+        return at.add(dir.scale(10));
     }
 
     private static Vector3d flatten(Vector3d v, Vector3d axis) {
@@ -201,7 +352,7 @@ final class TurretAim {
                     || state.is(WalkerGuns.LARGE))) {
                 Direction facing = facing(state);
                 if (facing != null) {
-                    warium = new Gun(Vec3.atCenterOf(p), Vec3.atLowerCornerOf(facing.getNormal()), Vec3.atCenterOf(p));
+                    warium = new Gun(Vec3.atCenterOf(p), Vec3.atLowerCornerOf(facing.getNormal()), Vec3.atCenterOf(p), false);
                 }
             }
         }
@@ -226,7 +377,7 @@ final class TurretAim {
                         muzzle = c;
                     }
                 }
-                return new Gun(from, along, muzzle);
+                return new Gun(from, along, muzzle, true);
             }
         }
         return warium;

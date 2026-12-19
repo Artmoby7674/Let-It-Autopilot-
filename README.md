@@ -73,13 +73,14 @@ looking are animated on the client only.
 
 - **Gun Swivel**: a one-axis turret bearing. On a walker or ship it splits; the top and everything built on it turns on a motor.
 - **Ammo Container**: merges like a vault (1x1 up to 3 long, 2x2 up to 5 long). Holds walker rounds and WariumCE ammo.
-- **Aim marker**: in third person, `> ° <` marks where your guns point while you pilot a walker: along the barrel of
-  the gun on its highest turret, so it moves only the ways the gun swivels allow (side to side with a flat swivel, up
-  and down with one on a side face) and with the body. With no gun it points straight ahead of the walker. When not
-  piloting it marks the spot you are looking at (Minecraft hides its crosshair in third person).
-- **Pilot aiming**: while a walker is piloted, its gun swivels turn so the gun on each turret points at the spot the
-  pilot looks at (the marker's spot). The gun is a Create Big Cannons cannon (breech to barrel) or a WariumCE gun
-  (the way it faces); a turret with neither stays put.
+- **Aim marker**: in third person, `> ° <` is the goal for your guns while you pilot a walker: where you look, but
+  moving only the ways the walker's gun swivels allow between them, relative to its body. No swivels: straight ahead.
+  Only side-to-side swivels: side to side only. Only up-and-down swivels: up and down only. Both: free. With two guns
+  or more, a small `.` also shows where each gun's shots would actually land (for example on a wall in front of some
+  of them). When not piloting, the marker is the spot you look at (Minecraft hides its crosshair in third person).
+- **Pilot aiming**: while a walker is piloted, its gun swivels turn so the gun on each turret points as close to the
+  marker's spot as it can. The gun is a Create Big Cannons cannon (breech to barrel) or a WariumCE gun (the way it
+  faces); a turret with neither stays put.
 - **WariumCE loaders**: battle cannon autoloaders, artillery autoloaders and artillery charge loaders on a walker
   are kept stocked from its ammo containers (`letitwalk_autopilot:warium/cannon_shells`, `/artillery_shells`,
   `/charges` item tags).

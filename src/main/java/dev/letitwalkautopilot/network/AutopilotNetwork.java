@@ -46,26 +46,37 @@ public final class AutopilotNetwork {
             net.minecraft.world.phys.Vec3::new);
 
     /**
-     * Where the pilot's walker's guns point (sent to the pilot a few times a second): a ray in the space of one part of
-     * the walker, from {@code origin} along {@code dir}. Without a gun, {@code dir} is the walker's forward direction
-     * and the ray starts at the pilot's eyes.
+     * The pilot's walker's sights (sent to the pilot a few times a second). The main sight follows the pilot's look as
+     * far as the walker's swivels allow ({@code freedom}, {@code axis} and {@code forward} in the body's own space, see
+     * SightMath); each gun is a ray in the space of the part it sits on.
      */
-    public record GunSightPayload(java.util.UUID part, boolean gun, net.minecraft.world.phys.Vec3 origin,
-                                  net.minecraft.world.phys.Vec3 dir) implements CustomPacketPayload {
+    public record GunSightPayload(java.util.UUID body, int freedom, net.minecraft.world.phys.Vec3 axis,
+                                  net.minecraft.world.phys.Vec3 forward, java.util.List<GunRay> guns)
+            implements CustomPacketPayload {
         public static final Type<GunSightPayload> TYPE =
                 new Type<>(ResourceLocation.fromNamespaceAndPath(MODID, "gun_sight"));
 
         public static final StreamCodec<ByteBuf, GunSightPayload> CODEC = StreamCodec.composite(
-                net.minecraft.core.UUIDUtil.STREAM_CODEC, GunSightPayload::part,
-                ByteBufCodecs.BOOL, GunSightPayload::gun,
-                VEC3, GunSightPayload::origin,
-                VEC3, GunSightPayload::dir,
+                net.minecraft.core.UUIDUtil.STREAM_CODEC, GunSightPayload::body,
+                ByteBufCodecs.VAR_INT, GunSightPayload::freedom,
+                VEC3, GunSightPayload::axis,
+                VEC3, GunSightPayload::forward,
+                GunRay.CODEC.apply(ByteBufCodecs.list(64)), GunSightPayload::guns,
                 GunSightPayload::new);
 
         @Override
         public Type<? extends CustomPacketPayload> type() {
             return TYPE;
         }
+    }
+
+    /** Where one gun points: from {@code origin} (just past its muzzle) along {@code dir}, in its part's space. */
+    public record GunRay(java.util.UUID part, net.minecraft.world.phys.Vec3 origin, net.minecraft.world.phys.Vec3 dir) {
+        public static final StreamCodec<ByteBuf, GunRay> CODEC = StreamCodec.composite(
+                net.minecraft.core.UUIDUtil.STREAM_CODEC, GunRay::part,
+                VEC3, GunRay::origin,
+                VEC3, GunRay::dir,
+                GunRay::new);
     }
 
     /** Sets a Courier Ant's home frogport address, from its screen. */

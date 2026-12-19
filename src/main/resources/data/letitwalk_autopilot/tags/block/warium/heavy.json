@@ -1,0 +1,17 @@
+{
+  "replace": false,
+  "values": [
+    {
+      "id": "wariumce:battle_cannon_breech",
+      "required": false
+    },
+    {
+      "id": "wariumce:artillerybreech",
+      "required": false
+    },
+    {
+      "id": "wariumce:rocket_pod",
+      "required": false
+    }
+  ]
+}

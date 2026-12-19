@@ -12,16 +12,36 @@ block that links to a Walker Core and steers the walker by feeding it the same i
   lean / turn key), so buttons and levers can be used.
 - **Glue stays on walkers**: super glue and honey glue (Create Simulated) move onto the walker when it assembles,
   instead of being left behind in the world.
+- **Honey-glued legs**: Let it Walk builds a leg from every block touching it, so legs built side by side merge.
+  Cover a leg piece with honey glue (Create Simulated), including the block its joint faces, and that piece is
+  exactly the glued blocks: the body and the other legs leave them alone. Unglued legs assemble as before.
+- **Copycats+ schematic crash**: placing a schematic (or anything Create moves) with a Copycat Board that carries a
+  stray material label (like "top", left from another copycat shape) crashed the game. Unknown labels are now kept.
+- **Huge particles pass through walkers**: Sable checks a cube as big as a particle's largest side against every
+  sub-level it touches, each tick, so WariumCE's smoke screens (45 blocks tall) froze the game when they drifted into
+  a walker. Particles over 2 blocks now ignore sub-levels.
 - **Swimming**: the leg stroke is no longer reversed, and feet step higher so walkers can climb out onto the shore.
+- **Diving**: hold the lower-body key for half a second while swimming and the walker sinks, then walks on the
+  bottom. Jump back up to the surface and it swims again. (`[walker] diving`)
+- **Water stays on walkers**: water placed on a walker no longer vanishes when the walker rescans its blocks.
+- **Gentler self-righting**: the body turns back level more softly (`[walker] rightingStrength`, 2.5; Let it Walk
+  uses 4.0).
+- **Hanging legs swing**: a leg that isn't touching the ground swings under its own weight as the body moves
+  (`[walker] hangingLimbSwing`).
+- **Parked legs hold still**: once a parked walker has lowered its body and every leg is planted, the legs stop
+  moving until it is unparked (`[walker] freezeParkedLegs`).
 
 ## Features
 
 - **Autopilot block**: a single 1x1x1 block, craftable. It links to a Walker Core next to it.
-- **HUD** opened by right-clicking the block. Tabs (Mode, Behavior) sit in a list beside the options of the active tab.
+- **HUD** opened by right-clicking the block. Tabs (Mode, Behavior, Gun Override) sit in a list beside the options of the active tab.
   Right-click switches tab, scroll picks an option, and both lists scroll smoothly and fade.
 - **Player ID**: shift + right-click to bind it to yourself (it glints), then right-click an autopilot with it. In
   Follow mode that autopilot follows only that player. Shift + right-click the autopilot with an empty hand to take
   the ID back out.
+- **Stands aside for a pilot**: while a player is on the walker's controls (pilot controls or a remote), the autopilot
+  does nothing and leaves the walker to them, whatever its mode. Its guns stop too, unless the Gun Override tab is On
+  (Off by default).
 - **Stands still while its player rides it**: a following mech stops when the player is on or inside it, instead of
   turning in circles under them.
 - **Keeps a distance of 1/3 of the walker's size** from its target, so bigger walkers stay further back.
@@ -34,6 +54,44 @@ block that links to a Walker Core and steers the walker by feeding it the same i
   needs a Walker Core; an autopilot is added next to the core if the schematic has none.
 - **World progress**: defeating wild mechs unlocks bigger ones and makes the area around the fight safe from new
   spawns; mechs that give up a chase lower it again. Progress is shared by everyone on the server.
+
+## Courier Ant
+
+A small six-legged mob that tidies up loose Create packages. Place it from the Courier Ant item on any floor, wall
+or ceiling. Shift + right-click it to type the address of its home frogport. It then picks up packages lying on the
+ground (within 32 blocks), carries them on its back and puts them into that frogport (within 64 blocks), climbing
+walls and ceilings on the way. Right-click it with an empty hand to pick it back up; it keeps its address. The legs are
+procedural: each foot stays planted and steps in an alternating tripod gait. Ranges and speed are in the
+`[courier_ant]` config section.
+
+It also walks on Sable structures (ships, walkers): it rides along when they move, and steps between the ground and a
+structure when its package, frogport or player is on the other one. When idle it looks around: at its player, at
+spots nearby, or "observes" something with a little up-and-down nod; its legs step to follow the turn. The legs and
+looking are animated on the client only.
+
+## Weapons (in progress)
+
+- **Gun Swivel**: a one-axis turret bearing. On a walker or ship it splits; the top and everything built on it turns on a motor.
+- **Ammo Container**: merges like a vault (1x1 up to 3 long, 2x2 up to 5 long). Holds walker rounds and WariumCE ammo.
+- **Aim marker**: in third person, `> ° <` marks where your guns point while you pilot a walker: along the barrel of
+  the gun on its highest turret, so it moves only the ways the gun swivels allow (side to side with a flat swivel, up
+  and down with one on a side face) and with the body. With no gun it points straight ahead of the walker. When not
+  piloting it marks the spot you are looking at (Minecraft hides its crosshair in third person).
+- **Pilot aiming**: while a walker is piloted, its gun swivels turn so the gun on each turret points at the spot the
+  pilot looks at (the marker's spot). The gun is a Create Big Cannons cannon (breech to barrel) or a WariumCE gun
+  (the way it faces); a turret with neither stays put.
+- **WariumCE loaders**: battle cannon autoloaders, artillery autoloaders and artillery charge loaders on a walker
+  are kept stocked from its ammo containers (`letitwalk_autopilot:warium/cannon_shells`, `/artillery_shells`,
+  `/charges` item tags).
+- **Auto fire (WariumCE)**: an Aggressive autopilot aims and fires the Warium guns on its walker and its turrets, with
+  no wiring, picking the ones that are not overkill for the target. Players and mobs get the small guns (machine guns,
+  minigun). A walker clearly smaller than this one (under 60% of its size) also gets the medium ones (autocannons,
+  rocket pods). A walker about this size or bigger gets everything, battle cannons and artillery included. Sizes are
+  the block tags `letitwalk_autopilot:warium/fire_small`, `fire_medium` and `fire_large`. A wild mech shoots the
+  nearest player (or the walker they pilot); a player's mech shoots wild aggressive mechs first, then hostile mobs.
+  Warium guns aim within about 40 degrees of where they face; gun swivels also turn their turrets to the target.
+  Ranges: 64 blocks for small guns, 96 medium, 160 large. Works in any mode, including Off.
+- **WariumCE**: Warium guns on a walker or ship, on its body or on its turrets, are reloaded from that structure's ammo containers as soon as they are empty (checked every second). A wait can be added per kind in `[weapons]` in the config: `lightReloadSeconds` (machine guns, autocannon drums, smoke launchers), `heavyReloadSeconds` (battle cannons, artillery, rocket pods), `missileReloadSeconds` (Spear rocket pods); all 0 by default. The guns covered are listed in the block tags `letitwalk_autopilot:warium/*`.
 
 ## Requirements
 
@@ -97,4 +155,5 @@ with the behavior from the file name.
 - The turn direction and the walker's steering response are unverified. Adjust `control.turnSign` if needed.
 - The `hover` flag from the file name is parsed but not used yet. Hover behavior is still to do.
 - Reputation currently only gates size class 8. It does not yet make other mechs harder.
-- Aggressive mechs melee nearby players only. Let it Walk! has no weapons.
+- Aggressive mechs without guns melee nearby players only. Auto fire checks no line of sight and does not lead moving
+  targets or allow for drop. Create Big Cannons cannons are aimed by swivels but not fired yet.

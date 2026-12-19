@@ -1,0 +1,29 @@
+{
+  "replace": false,
+  "values": [
+    {
+      "id": "wariumce:machine_gun",
+      "required": false
+    },
+    {
+      "id": "wariumce:light_machine_gun",
+      "required": false
+    },
+    {
+      "id": "wariumce:heavy_machine_gun",
+      "required": false
+    },
+    {
+      "id": "wariumce:minigun",
+      "required": false
+    },
+    {
+      "id": "wariumce:autocannon_drum",
+      "required": false
+    },
+    {
+      "id": "wariumce:smoke_launcher",
+      "required": false
+    }
+  ]
+}

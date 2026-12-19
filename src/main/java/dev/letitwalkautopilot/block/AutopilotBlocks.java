@@ -57,6 +57,10 @@ public final class AutopilotBlocks {
             event.accept(AUTOPILOT_ITEM);
             event.accept(WALKER_PLAN);
             event.accept(PLAYER_ID);
+            event.accept(dev.letitwalkautopilot.ant.CourierAnts.ITEM);
+            event.accept(dev.letitwalkautopilot.weapon.Weapons.GUN_SWIVEL_ITEM);
+            event.accept(dev.letitwalkautopilot.weapon.Weapons.WALKER_ROUND_ITEM);
+            event.accept(dev.letitwalkautopilot.weapon.Weapons.AMMO_CONTAINER_ITEM);
         }
     }
 }

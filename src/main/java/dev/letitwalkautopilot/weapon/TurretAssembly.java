@@ -1,0 +1,156 @@
+package dev.letitwalkautopilot.weapon;
+
+import dev.letitwalk.content.LegJointBlock;
+import dev.letitwalk.content.WalkerCoreBlock;
+import dev.letitwalkautopilot.LetItWalkAutopilot;
+import dev.letitwalkautopilot.config.AutopilotConfig;
+import dev.letitwalkautopilot.util.GlueCarry;
+import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.companion.math.BoundingBox3i;
+import dev.ryanhcode.sable.companion.math.BoundingBox3ic;
+import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import dev.ryanhcode.sable.sublevel.SubLevel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * Splits a gun swivel that sits on a Sable structure into a fixed base and a turning turret part. The turret part is
+ * everything built on the swivel's top face, found by flood fill. If that fill reaches back into the structure (the
+ * walker core, a leg joint, or the block the swivel stands on) the turret is tied to the body some other way, so the
+ * swivel stays whole and rigid. Turrets on turrets work: the new part's own swivels split in turn.
+ * Splitting moves blocks, so it is queued and done at the end of the server tick, not while blocks are ticking.
+ */
+@EventBusSubscriber(modid = LetItWalkAutopilot.MODID)
+public final class TurretAssembly {
+    private record Pending(ResourceKey<Level> dimension, BlockPos pos) {
+    }
+
+    private static final List<Pending> QUEUE = new ArrayList<>();
+
+    private TurretAssembly() {
+    }
+
+    static void queue(ServerLevel level, BlockPos pos) {
+        QUEUE.add(new Pending(level.dimension(), pos.immutable()));
+    }
+
+    @SubscribeEvent
+    public static void onServerTick(ServerTickEvent.Post event) {
+        if (QUEUE.isEmpty()) {
+            return;
+        }
+        List<Pending> now = new ArrayList<>(QUEUE);
+        QUEUE.clear();
+        for (Pending p : now) {
+            ServerLevel level = event.getServer().getLevel(p.dimension());
+            if (level != null) {
+                try {
+                    split(level, p.pos());
+                } catch (RuntimeException e) {
+                    LetItWalkAutopilot.LOGGER.warn("Could not split the gun swivel at {}", p.pos(), e);
+                }
+            }
+        }
+    }
+
+    private static void split(ServerLevel level, BlockPos pos) {
+        BlockState state = level.getBlockState(pos);
+        if (!(state.getBlock() instanceof GunSwivelBlock)
+                || state.getValue(GunSwivelBlock.PART) != GunSwivelBlock.Part.WHOLE) {
+            return;
+        }
+        SubLevel structure = Sable.HELPER.getContaining(level, pos);
+        if (!(structure instanceof ServerSubLevel)) {
+            return;
+        }
+        Direction up = state.getValue(GunSwivelBlock.FACING);
+        Set<BlockPos> turret = gather(level, structure, pos, up);
+        if (turret == null || turret.isEmpty()) {
+            return;   // nothing to turn, or the turret is part of the body
+        }
+
+        // The head goes with the turret; the base is put back in the structure afterwards.
+        BlockState head = state.setValue(GunSwivelBlock.PART, GunSwivelBlock.Part.HEAD);
+        level.setBlock(pos, head, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+        Set<BlockPos> blocks = new LinkedHashSet<>();
+        blocks.add(pos);
+        blocks.addAll(turret);
+        ServerSubLevel part = GlueCarry.assemble(level, pos, blocks, bounds(blocks));
+        if (part == null) {
+            level.setBlock(pos, state, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+            return;
+        }
+        BlockPos headPos = part.getPlot().getCenterBlock();
+        level.setBlock(pos, state.setValue(GunSwivelBlock.PART, GunSwivelBlock.Part.BASE), Block.UPDATE_ALL);
+        if (level.getBlockEntity(pos) instanceof GunSwivelBlockEntity base) {
+            base.linkTo(part, headPos);
+        }
+        LetItWalkAutopilot.LOGGER.info("Gun swivel at {} turns a turret of {} blocks", pos, turret.size());
+    }
+
+    /** Everything connected to the swivel's top face, or null when that reaches back into the structure. */
+    private static Set<BlockPos> gather(ServerLevel level, SubLevel structure, BlockPos swivel, Direction up) {
+        int limit = AutopilotConfig.SPEC.isLoaded() ? AutopilotConfig.MAX_TURRET_BLOCKS.get() : 2048;
+        BoundingBox3ic box = structure.getPlot().getBoundingBox();
+        BlockPos start = swivel.relative(up);
+        BlockPos below = swivel.relative(up.getOpposite());
+        if (level.getBlockState(start).isAir()) {
+            return null;
+        }
+        Set<BlockPos> seen = new HashSet<>();
+        seen.add(swivel);
+        seen.add(start);
+        ArrayDeque<BlockPos> queue = new ArrayDeque<>();
+        queue.add(start);
+        Set<BlockPos> out = new LinkedHashSet<>();
+        while (!queue.isEmpty()) {
+            BlockPos at = queue.poll();
+            BlockState s = level.getBlockState(at);
+            if (s.isAir()) {
+                continue;
+            }
+            if (at.equals(below) || s.getBlock() instanceof WalkerCoreBlock || s.getBlock() instanceof LegJointBlock
+                    || out.size() >= limit) {
+                return null;
+            }
+            out.add(at);
+            for (Direction d : Direction.values()) {
+                BlockPos next = at.relative(d);
+                if (inside(box, next) && seen.add(next)) {
+                    queue.add(next);
+                }
+            }
+        }
+        return out;
+    }
+
+    private static boolean inside(BoundingBox3ic box, BlockPos p) {
+        return p.getX() >= box.minX() && p.getX() <= box.maxX() && p.getY() >= box.minY() && p.getY() <= box.maxY()
+                && p.getZ() >= box.minZ() && p.getZ() <= box.maxZ();
+    }
+
+    private static BoundingBox3i bounds(Set<BlockPos> blocks) {
+        int x0 = Integer.MAX_VALUE, y0 = Integer.MAX_VALUE, z0 = Integer.MAX_VALUE;
+        int x1 = Integer.MIN_VALUE, y1 = Integer.MIN_VALUE, z1 = Integer.MIN_VALUE;
+        for (BlockPos p : blocks) {
+            x0 = Math.min(x0, p.getX()); y0 = Math.min(y0, p.getY()); z0 = Math.min(z0, p.getZ());
+            x1 = Math.max(x1, p.getX()); y1 = Math.max(y1, p.getY()); z1 = Math.max(z1, p.getZ());
+        }
+        return new BoundingBox3i(x0, y0, z0, x1, y1, z1);
+    }
+}

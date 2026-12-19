@@ -1,0 +1,30 @@
+{
+ "variants": {
+  "facing=up": {
+   "model": "letitwalk_autopilot:block/walker_round"
+  },
+  "facing=down": {
+   "model": "letitwalk_autopilot:block/walker_round",
+   "x": 180
+  },
+  "facing=north": {
+   "model": "letitwalk_autopilot:block/walker_round",
+   "x": 90
+  },
+  "facing=south": {
+   "model": "letitwalk_autopilot:block/walker_round",
+   "x": 90,
+   "y": 180
+  },
+  "facing=east": {
+   "model": "letitwalk_autopilot:block/walker_round",
+   "x": 90,
+   "y": 90
+  },
+  "facing=west": {
+   "model": "letitwalk_autopilot:block/walker_round",
+   "x": 90,
+   "y": 270
+  }
+ }
+}

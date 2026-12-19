@@ -19,7 +19,9 @@ public final class LetItWalkAutopilot {
     public static final Logger LOGGER = LogUtils.getLogger();
 
     public LetItWalkAutopilot(IEventBus modBus, ModContainer container) {
+        dev.letitwalkautopilot.weapon.Weapons.init();
         AutopilotBlocks.register(modBus);
+        dev.letitwalkautopilot.ant.CourierAnts.register(modBus);
         modBus.addListener(AutopilotNetwork::register);
         modBus.addListener(AutopilotBlocks::addToCreativeTab);
         container.registerConfig(ModConfig.Type.COMMON, AutopilotConfig.SPEC);

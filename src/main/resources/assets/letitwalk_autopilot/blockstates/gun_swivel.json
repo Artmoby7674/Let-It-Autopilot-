@@ -1,0 +1,82 @@
+{
+ "variants": {
+  "facing=up,part=whole": {
+   "model": "letitwalk_autopilot:block/gun_swivel"
+  },
+  "facing=up,part=base": {
+   "model": "letitwalk_autopilot:block/gun_swivel_base"
+  },
+  "facing=up,part=head": {
+   "model": "letitwalk_autopilot:block/gun_swivel_head"
+  },
+  "facing=down,part=whole": {
+   "model": "letitwalk_autopilot:block/gun_swivel",
+   "x": 180
+  },
+  "facing=down,part=base": {
+   "model": "letitwalk_autopilot:block/gun_swivel_base",
+   "x": 180
+  },
+  "facing=down,part=head": {
+   "model": "letitwalk_autopilot:block/gun_swivel_head",
+   "x": 180
+  },
+  "facing=north,part=whole": {
+   "model": "letitwalk_autopilot:block/gun_swivel",
+   "x": 90
+  },
+  "facing=north,part=base": {
+   "model": "letitwalk_autopilot:block/gun_swivel_base",
+   "x": 90
+  },
+  "facing=north,part=head": {
+   "model": "letitwalk_autopilot:block/gun_swivel_head",
+   "x": 90
+  },
+  "facing=south,part=whole": {
+   "model": "letitwalk_autopilot:block/gun_swivel",
+   "x": 90,
+   "y": 180
+  },
+  "facing=south,part=base": {
+   "model": "letitwalk_autopilot:block/gun_swivel_base",
+   "x": 90,
+   "y": 180
+  },
+  "facing=south,part=head": {
+   "model": "letitwalk_autopilot:block/gun_swivel_head",
+   "x": 90,
+   "y": 180
+  },
+  "facing=east,part=whole": {
+   "model": "letitwalk_autopilot:block/gun_swivel",
+   "x": 90,
+   "y": 90
+  },
+  "facing=east,part=base": {
+   "model": "letitwalk_autopilot:block/gun_swivel_base",
+   "x": 90,
+   "y": 90
+  },
+  "facing=east,part=head": {
+   "model": "letitwalk_autopilot:block/gun_swivel_head",
+   "x": 90,
+   "y": 90
+  },
+  "facing=west,part=whole": {
+   "model": "letitwalk_autopilot:block/gun_swivel",
+   "x": 90,
+   "y": 270
+  },
+  "facing=west,part=base": {
+   "model": "letitwalk_autopilot:block/gun_swivel_base",
+   "x": 90,
+   "y": 270
+  },
+  "facing=west,part=head": {
+   "model": "letitwalk_autopilot:block/gun_swivel_head",
+   "x": 90,
+   "y": 270
+  }
+ }
+}

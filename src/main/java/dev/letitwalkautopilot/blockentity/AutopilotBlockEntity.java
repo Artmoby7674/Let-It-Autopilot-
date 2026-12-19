@@ -153,6 +153,9 @@ public class AutopilotBlockEntity extends BlockEntity {
     private int wildSize;
     // Wild runtime
     private boolean chasing;             // a wild aggressive mech has spotted a player and is after them
+    private boolean gunOverride;         // guns keep firing on their own while a player pilots
+    private int gunTimer;
+    private int gunLinkTimer;
     private boolean hadCore;             // the core was found at least once since loading
     private double chaseLeash = AGGRO_LEASH;
     private Vec3 fleeFrom;               // where the shots came from
@@ -181,8 +184,13 @@ public class AutopilotBlockEntity extends BlockEntity {
         return behavior;
     }
 
+    public boolean gunOverride() {
+        return gunOverride;
+    }
+
     /** Called from the network handler after the server checked the player and distance. */
-    public void applyConfig(int newMode, int newBehavior) {
+    public void applyConfig(int newMode, int newBehavior, boolean newGunOverride) {
+        this.gunOverride = newGunOverride;
         this.mode = Mth.clamp(newMode, MODE_OFF, MODE_WANDER);
         this.behavior = Mth.clamp(newBehavior, BEHAVIOR_PASSIVE, BEHAVIOR_GUARDIAN);
         this.wanderPoint = null;
@@ -217,6 +225,10 @@ public class AutopilotBlockEntity extends BlockEntity {
     }
 
     private void tickServer(ServerLevel level) {
+        if (++gunTimer >= 4) {
+            gunTimer = 0;
+            tickGuns(level);
+        }
         boolean onTrip = tripStage != TRIP_NONE;
         if (mode == MODE_OFF && !onTrip) {
             setSignals(0, 0, 0, 0);
@@ -263,6 +275,11 @@ public class AutopilotBlockEntity extends BlockEntity {
         }
         coreMissingTicks = 0;
         hadCore = true;
+        if (dev.letitwalkautopilot.weapon.WalkerPilots.pilot(level, core) != null) {
+            // A player is on the controls: the autopilot stands aside and leaves everything to them.
+            setSignals(0, 0, 0, 0);
+            return;
+        }
         SubLevel sub = Sable.HELPER.getContaining(level, worldPosition);
         if (sub == null) {
             return;
@@ -1071,6 +1088,29 @@ public class AutopilotBlockEntity extends BlockEntity {
         }
     }
 
+    /**
+     * Aggressive: aim and fire the walker's guns (whatever the mode). With a player on the controls, only when Gun
+     * Override is on.
+     */
+    private void tickGuns(ServerLevel level) {
+        if (behavior != BEHAVIOR_AGGRESSIVE) {
+            return;
+        }
+        if (linkedCore == null || !isCore(level, linkedCore)) {
+            if (--gunLinkTimer > 0) {
+                return;
+            }
+            gunLinkTimer = 10;
+            linkedCore = findCore(level);
+        }
+        if (linkedCore == null || !(level.getBlockEntity(linkedCore) instanceof WalkerCoreBlockEntity core)
+                || !core.isAssembled()) {
+            return;
+        }
+        boolean piloted = dev.letitwalkautopilot.weapon.WalkerPilots.pilot(level, core) != null;
+        dev.letitwalkautopilot.weapon.WalkerGuns.tick(level, core, wild, true, !piloted || gunOverride);
+    }
+
     private void attackNearbyPlayers(ServerLevel level, Vec3 mech) {
         if (behavior != BEHAVIOR_AGGRESSIVE || attackCooldown > 0) {
             return;
@@ -1102,6 +1142,15 @@ public class AutopilotBlockEntity extends BlockEntity {
     }
 
     private BlockPos findCore(ServerLevel level) {
+        // On a walker: the core anywhere on the same body. Otherwise (not assembled yet): a core close by.
+        SubLevel own = Sable.HELPER.getContaining(level, worldPosition);
+        if (own != null) {
+            WalkerCoreBlockEntity found = dev.letitwalkautopilot.util.PlotScan.find(own, WalkerCoreBlockEntity.class,
+                    WalkerCoreBlockEntity::isAssembled);
+            if (found != null) {
+                return found.getBlockPos().immutable();
+            }
+        }
         for (BlockPos p : BlockPos.betweenClosed(worldPosition.offset(-LINK_RADIUS, -LINK_RADIUS, -LINK_RADIUS),
                 worldPosition.offset(LINK_RADIUS, LINK_RADIUS, LINK_RADIUS))) {
             if (level.getBlockEntity(p) instanceof WalkerCoreBlockEntity core && core.isAssembled()) {
@@ -1140,6 +1189,7 @@ public class AutopilotBlockEntity extends BlockEntity {
         super.saveAdditional(tag, registries);
         tag.putInt("Mode", mode);
         tag.putInt("Behavior", behavior);
+        tag.putBoolean("GunOverride", gunOverride);
         if (!playerId.isEmpty()) {
             tag.put("PlayerId", playerId.save(registries));
         }
@@ -1166,6 +1216,7 @@ public class AutopilotBlockEntity extends BlockEntity {
         super.loadAdditional(tag, registries);
         mode = tag.getInt("Mode");
         behavior = tag.getInt("Behavior");
+        gunOverride = tag.getBoolean("GunOverride");
         playerId = tag.contains("PlayerId")
                 ? net.minecraft.world.item.ItemStack.parse(registries, tag.getCompound("PlayerId"))
                         .orElse(net.minecraft.world.item.ItemStack.EMPTY)

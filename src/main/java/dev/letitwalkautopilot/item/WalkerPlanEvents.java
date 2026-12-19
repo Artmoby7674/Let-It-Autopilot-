@@ -56,6 +56,13 @@ public final class WalkerPlanEvents {
         if (!(level.getBlockEntity(pos) instanceof WalkerCoreBlockEntity)) {
             return null;
         }
+        dev.ryanhcode.sable.sublevel.SubLevel own = dev.ryanhcode.sable.Sable.HELPER.getContaining(level, pos);
+        if (own != null) {
+            AutopilotBlockEntity found = dev.letitwalkautopilot.util.PlotScan.find(own, AutopilotBlockEntity.class, be -> true);
+            if (found != null) {
+                return found;
+            }
+        }
         for (BlockPos p : BlockPos.betweenClosed(pos.offset(-CORE_SEARCH, -CORE_SEARCH, -CORE_SEARCH),
                 pos.offset(CORE_SEARCH, CORE_SEARCH, CORE_SEARCH))) {
             if (level.getBlockEntity(p) instanceof AutopilotBlockEntity be) {

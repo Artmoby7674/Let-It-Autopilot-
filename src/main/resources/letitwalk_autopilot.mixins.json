@@ -5,14 +5,25 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "BuiltLegAssemblerMixin",
+    "LegGlueMixin",
     "WalkerBrainMixin",
     "WalkerGlueMixin",
-    "WalkerSwimMixin"
+    "WalkerFoldGlueMixin",
+    "WalkerSwimMixin",
+    "WalkerDiveMixin",
+    "WalkerLegDriverMixin",
+    "LegSwingMixin",
+    "WalkerRightingMixin",
+    "CopycatBoardGuardMixin",
+    "WalkerPilotMixin",
+    "WariumHeldFireMixin",
+    "WariumPulseFireMixin"
   ],
   "injectors": {
     "defaultRequire": 0
   },
   "client": [
-    "PilotInputMixin"
+    "PilotInputMixin",
+    "HugeParticleMixin"
   ]
 }

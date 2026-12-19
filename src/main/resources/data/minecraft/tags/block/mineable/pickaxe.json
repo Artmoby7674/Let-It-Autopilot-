@@ -1,4 +1,9 @@
 {
   "replace": false,
-  "values": ["letitwalk_autopilot:autopilot"]
+  "values": [
+    "letitwalk_autopilot:autopilot",
+    "letitwalk_autopilot:gun_swivel",
+    "letitwalk_autopilot:walker_round",
+    "letitwalk_autopilot:ammo_container"
+  ]
 }

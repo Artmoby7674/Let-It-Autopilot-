@@ -1,0 +1,94 @@
+{
+  "replace": false,
+  "values": [
+    "letitwalk_autopilot:walker_round",
+    {
+      "id": "wariumce:machine_gun_box",
+      "required": false
+    },
+    {
+      "id": "wariumce:solid_shell",
+      "required": false
+    },
+    {
+      "id": "wariumce:smoke_shell",
+      "required": false
+    },
+    {
+      "id": "wariumce:large_shell",
+      "required": false
+    },
+    {
+      "id": "wariumce:heat_shell",
+      "required": false
+    },
+    {
+      "id": "wariumce:flak_shell",
+      "required": false
+    },
+    {
+      "id": "wariumce:ap_shell",
+      "required": false
+    },
+    {
+      "id": "wariumce:powder_charge",
+      "required": false
+    },
+    {
+      "id": "wariumce:gas_artillery_shell",
+      "required": false
+    },
+    {
+      "id": "wariumce:fire_artillery_shell",
+      "required": false
+    },
+    {
+      "id": "wariumce:artillery_solid_shell",
+      "required": false
+    },
+    {
+      "id": "wariumce:artillery_shell",
+      "required": false
+    },
+    {
+      "id": "wariumce:armor_peeler_rocket",
+      "required": false
+    },
+    {
+      "id": "wariumce:strike_spear_missile",
+      "required": false
+    },
+    {
+      "id": "wariumce:seeker_spear_rocket",
+      "required": false
+    },
+    {
+      "id": "wariumce:fire_spear_rocket",
+      "required": false
+    },
+    {
+      "id": "wariumce:small_shell",
+      "required": false
+    },
+    {
+      "id": "wariumce:small_flak_shell",
+      "required": false
+    },
+    {
+      "id": "wariumce:small_ap_shell",
+      "required": false
+    },
+    {
+      "id": "wariumce:huge_he_bullet",
+      "required": false
+    },
+    {
+      "id": "wariumce:huge_bullet",
+      "required": false
+    },
+    {
+      "id": "wariumce:smoke_grenade_shell",
+      "required": false
+    }
+  ]
+}

@@ -19,6 +19,19 @@ public final class AutopilotConfig {
     public static final ModConfigSpec.DoubleValue MAX_TURN_DEGREES;
     public static final ModConfigSpec.IntValue MAX_BODY_BLOCKS;
     public static final ModConfigSpec.IntValue MAX_LEG_SEGMENT_BLOCKS;
+    public static final ModConfigSpec.BooleanValue DIVING;
+    public static final ModConfigSpec.DoubleValue RIGHTING_STRENGTH;
+    public static final ModConfigSpec.BooleanValue FREEZE_PARKED_LEGS;
+    public static final ModConfigSpec.BooleanValue HANGING_LIMB_SWING;
+    public static final ModConfigSpec.IntValue MAX_TURRET_BLOCKS;
+    public static final ModConfigSpec.DoubleValue TURRET_STIFFNESS;
+    public static final ModConfigSpec.DoubleValue TURRET_DAMPING;
+    public static final ModConfigSpec.DoubleValue LIGHT_RELOAD_SECONDS;
+    public static final ModConfigSpec.DoubleValue HEAVY_RELOAD_SECONDS;
+    public static final ModConfigSpec.DoubleValue MISSILE_RELOAD_SECONDS;
+    public static final ModConfigSpec.IntValue ANT_SEARCH_RADIUS;
+    public static final ModConfigSpec.IntValue ANT_DELIVERY_RANGE;
+    public static final ModConfigSpec.DoubleValue ANT_SPEED;
 
     static {
         ModConfigSpec.Builder b = new ModConfigSpec.Builder();
@@ -62,6 +75,45 @@ public final class AutopilotConfig {
         MAX_LEG_SEGMENT_BLOCKS = b.comment("Most blocks in one leg segment (between two joints, or a joint and the foot).",
                         "Let it Walk's own limit is 512.")
                 .defineInRange("maxLegSegmentBlocks", 1024, 16, 16384);
+        DIVING = b.comment("A swimming walker sinks to the bottom while its pilot holds the lower-body key, and walks there.",
+                        "Jumping up to the surface makes it swim again.")
+                .define("diving", true);
+        RIGHTING_STRENGTH = b.comment("How hard a walker's body turns back level (and to its heading). Let it Walk uses 4.0;",
+                        "lower is gentler and wobbles less, but a very low value lets the body lean more on rough ground.")
+                .defineInRange("rightingStrength", 2.5, 0.5, 8.0);
+        FREEZE_PARKED_LEGS = b.comment("Once a parked walker has fully lowered its body and every leg is planted, its legs",
+                        "stop moving until it is unparked.")
+                .define("freezeParkedLegs", true);
+        HANGING_LIMB_SWING = b.comment("A leg hanging free (not touching the ground) swings under its own weight when the",
+                        "body speeds up, slows down or turns.")
+                .define("hangingLimbSwing", true);
+        b.pop();
+
+        b.push("weapons");
+        MAX_TURRET_BLOCKS = b.comment("Most blocks a turret (everything built on a gun swivel) may have.")
+                .defineInRange("maxTurretBlocks", 2048, 1, 65536);
+        TURRET_STIFFNESS = b.comment("How hard a gun swivel's motor pulls its turret to the aim angle, per unit of the",
+                        "turret's inertia. Higher turns faster but can shake.")
+                .defineInRange("turretStiffness", 30.0, 1.0, 1000.0);
+        TURRET_DAMPING = b.comment("How much a gun swivel's motor resists turning speed, per unit of inertia. Raise it if",
+                        "turrets overshoot and wobble.")
+                .defineInRange("turretDamping", 10.0, 0.0, 1000.0);
+        LIGHT_RELOAD_SECONDS = b.comment("Seconds before an empty machine gun, autocannon drum or smoke launcher on a walker or",
+                        "ship is refilled from its ammo containers (WariumCE).")
+                .defineInRange("lightReloadSeconds", 0.0, 0.0, 600.0);
+        HEAVY_RELOAD_SECONDS = b.comment("Seconds before an empty battle cannon, artillery cannon or rocket pod is reloaded.")
+                .defineInRange("heavyReloadSeconds", 0.0, 0.0, 600.0);
+        MISSILE_RELOAD_SECONDS = b.comment("Seconds before an empty Spear rocket pod is reloaded.")
+                .defineInRange("missileReloadSeconds", 0.0, 0.0, 600.0);
+        b.pop();
+
+        b.push("courier_ant");
+        ANT_SEARCH_RADIUS = b.comment("How far (blocks) a Courier Ant looks for packages lying on the ground.")
+                .defineInRange("searchRadius", 32, 4, 128);
+        ANT_DELIVERY_RANGE = b.comment("How far (blocks) a Courier Ant looks for its home frogport and walks to reach it.")
+                .defineInRange("deliveryRange", 64, 8, 256);
+        ANT_SPEED = b.comment("Courier Ant walking speed, in blocks per tick (0.12 is about 2.4 blocks a second).")
+                .defineInRange("speed", 0.12, 0.02, 0.5);
         b.pop();
 
         SPEC = b.build();

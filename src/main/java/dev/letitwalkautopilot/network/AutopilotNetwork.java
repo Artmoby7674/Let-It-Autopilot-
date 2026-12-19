@@ -33,6 +33,69 @@ public final class AutopilotNetwork {
         PayloadRegistrar registrar = event.registrar("1");
         registrar.playToServer(SetConfigPayload.TYPE, SetConfigPayload.CODEC, AutopilotNetwork::handleSetConfig);
         registrar.playToServer(SavePlanPayload.TYPE, SavePlanPayload.CODEC, AutopilotNetwork::handleSavePlan);
+        registrar.playToClient(GunSightPayload.TYPE, GunSightPayload.CODEC,
+                (payload, context) -> context.enqueueWork(() -> GunSight.receive(payload)));
+        registrar.playToServer(SetAntAddressPayload.TYPE, SetAntAddressPayload.CODEC,
+                AutopilotNetwork::handleSetAntAddress);
+    }
+
+    private static final StreamCodec<ByteBuf, net.minecraft.world.phys.Vec3> VEC3 = StreamCodec.composite(
+            ByteBufCodecs.DOUBLE, net.minecraft.world.phys.Vec3::x,
+            ByteBufCodecs.DOUBLE, net.minecraft.world.phys.Vec3::y,
+            ByteBufCodecs.DOUBLE, net.minecraft.world.phys.Vec3::z,
+            net.minecraft.world.phys.Vec3::new);
+
+    /**
+     * Where the pilot's walker's guns point (sent to the pilot a few times a second): a ray in the space of one part of
+     * the walker, from {@code origin} along {@code dir}. Without a gun, {@code dir} is the walker's forward direction
+     * and the ray starts at the pilot's eyes.
+     */
+    public record GunSightPayload(java.util.UUID part, boolean gun, net.minecraft.world.phys.Vec3 origin,
+                                  net.minecraft.world.phys.Vec3 dir) implements CustomPacketPayload {
+        public static final Type<GunSightPayload> TYPE =
+                new Type<>(ResourceLocation.fromNamespaceAndPath(MODID, "gun_sight"));
+
+        public static final StreamCodec<ByteBuf, GunSightPayload> CODEC = StreamCodec.composite(
+                net.minecraft.core.UUIDUtil.STREAM_CODEC, GunSightPayload::part,
+                ByteBufCodecs.BOOL, GunSightPayload::gun,
+                VEC3, GunSightPayload::origin,
+                VEC3, GunSightPayload::dir,
+                GunSightPayload::new);
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    /** Sets a Courier Ant's home frogport address, from its screen. */
+    private static void handleSetAntAddress(SetAntAddressPayload payload, IPayloadContext context) {
+        context.enqueueWork(() -> {
+            Player player = context.player();
+            if (player.level().getEntity(payload.entityId()) instanceof dev.letitwalkautopilot.ant.CourierAnt ant
+                    && player.distanceToSqr(ant) < MAX_DISTANCE_SQ) {
+                String name = payload.address().trim();
+                if (name.length() > 50) {
+                    name = name.substring(0, 50);
+                }
+                ant.setCustomName(name.isEmpty() ? null : net.minecraft.network.chat.Component.literal(name));
+            }
+        });
+    }
+
+    public record SetAntAddressPayload(int entityId, String address) implements CustomPacketPayload {
+        public static final Type<SetAntAddressPayload> TYPE =
+                new Type<>(ResourceLocation.fromNamespaceAndPath(MODID, "set_ant_address"));
+
+        public static final StreamCodec<ByteBuf, SetAntAddressPayload> CODEC = StreamCodec.composite(
+                ByteBufCodecs.VAR_INT, SetAntAddressPayload::entityId,
+                ByteBufCodecs.stringUtf8(64), SetAntAddressPayload::address,
+                SetAntAddressPayload::new);
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
     }
 
     /** Writes an edited plan back onto the Walker Plan in the player's hand. The data is re-read and clamped. */
@@ -75,12 +138,12 @@ public final class AutopilotNetwork {
                 if (player.level() instanceof net.minecraft.server.level.ServerLevel serverLevel) {
                     be.claim(serverLevel);   // taking over a wild mech defeats it
                 }
-                be.applyConfig(payload.mode(), payload.behavior());
+                be.applyConfig(payload.mode(), payload.behavior(), payload.gunOverride());
             }
         });
     }
 
-    public record SetConfigPayload(BlockPos pos, int mode, int behavior)
+    public record SetConfigPayload(BlockPos pos, int mode, int behavior, boolean gunOverride)
             implements CustomPacketPayload {
         public static final Type<SetConfigPayload> TYPE =
                 new Type<>(ResourceLocation.fromNamespaceAndPath(MODID, "set_config"));
@@ -89,6 +152,7 @@ public final class AutopilotNetwork {
                 BlockPos.STREAM_CODEC, SetConfigPayload::pos,
                 ByteBufCodecs.VAR_INT, SetConfigPayload::mode,
                 ByteBufCodecs.VAR_INT, SetConfigPayload::behavior,
+                ByteBufCodecs.BOOL, SetConfigPayload::gunOverride,
                 SetConfigPayload::new);
 
         @Override

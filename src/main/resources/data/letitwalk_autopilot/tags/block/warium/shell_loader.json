@@ -1,0 +1,9 @@
+{
+  "replace": false,
+  "values": [
+    {
+      "id": "wariumce:artillery_autoloader",
+      "required": false
+    }
+  ]
+}

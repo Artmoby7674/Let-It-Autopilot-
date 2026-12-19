@@ -1,0 +1,83 @@
+{
+ "credit": "Made for Let It Autopilot",
+ "parent": "minecraft:block/block",
+ "texture_size": [
+  32,
+  32
+ ],
+ "textures": {
+  "1": "letitwalk_autopilot:block/walker_round",
+  "particle": "letitwalk_autopilot:block/walker_round"
+ },
+ "elements": [
+  {
+   "name": "round",
+   "from": [
+    3,
+    0,
+    3
+   ],
+   "to": [
+    13,
+    16,
+    13
+   ],
+   "faces": {
+    "north": {
+     "uv": [
+      0,
+      0,
+      5,
+      8
+     ],
+     "texture": "#1"
+    },
+    "east": {
+     "uv": [
+      5,
+      0,
+      10,
+      8
+     ],
+     "texture": "#1"
+    },
+    "south": {
+     "uv": [
+      0,
+      8,
+      5,
+      16
+     ],
+     "texture": "#1"
+    },
+    "west": {
+     "uv": [
+      5,
+      8,
+      10,
+      16
+     ],
+     "texture": "#1"
+    },
+    "up": {
+     "uv": [
+      10,
+      0,
+      15,
+      5
+     ],
+     "texture": "#1"
+    },
+    "down": {
+     "uv": [
+      10,
+      5,
+      15,
+      10
+     ],
+     "texture": "#1"
+    }
+   }
+  }
+ ]
+}

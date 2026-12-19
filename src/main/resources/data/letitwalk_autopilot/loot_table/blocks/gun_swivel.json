@@ -1,0 +1,26 @@
+{
+  "type": "minecraft:block",
+  "pools": [
+    {
+      "rolls": 1,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "letitwalk_autopilot:gun_swivel"
+        }
+      ],
+      "conditions": [
+        {
+          "condition": "minecraft:inverted",
+          "term": {
+            "condition": "minecraft:block_state_property",
+            "block": "letitwalk_autopilot:gun_swivel",
+            "properties": {
+              "part": "head"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

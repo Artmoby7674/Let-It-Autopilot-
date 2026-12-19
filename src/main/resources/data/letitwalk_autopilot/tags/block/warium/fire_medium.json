@@ -1,0 +1,21 @@
+{
+  "replace": false,
+  "values": [
+    {
+      "id": "wariumce:light_autocannon",
+      "required": false
+    },
+    {
+      "id": "wariumce:autocannon",
+      "required": false
+    },
+    {
+      "id": "wariumce:rotary_auto_cannon",
+      "required": false
+    },
+    {
+      "id": "wariumce:rocket_pod",
+      "required": false
+    }
+  ]
+}

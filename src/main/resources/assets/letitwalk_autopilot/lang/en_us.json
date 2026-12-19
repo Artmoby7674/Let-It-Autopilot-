@@ -11,5 +11,19 @@
   "message.letitwalk_autopilot.player_id.inserted": "This autopilot now follows %s",
   "message.letitwalk_autopilot.player_id.removed": "Player ID taken out: the autopilot follows the nearest player again",
   "key.letitwalk_autopilot.unused": "(unused)",
-  "key.categories.letitwalk_autopilot": "Let it Walk! Autopilot"
+  "key.categories.letitwalk_autopilot": "Let it Walk! Autopilot",
+  "entity.letitwalk_autopilot.courier_ant": "Courier Ant",
+  "item.letitwalk_autopilot.courier_ant": "Courier Ant",
+  "item.letitwalk_autopilot.courier_ant.address": "Home frogport: %s",
+  "item.letitwalk_autopilot.courier_ant.no_address": "No home frogport set",
+  "item.letitwalk_autopilot.courier_ant.help": "Place on any surface. Shift + right-click the ant to open it: its name is its frogport address. Right-click with an empty hand to pick it up.",
+  "gui.letitwalk_autopilot.courier_ant.address": "Frogport address",
+  "gui.letitwalk_autopilot.courier_ant.hint": "Name = frogport address",
+  "gui.letitwalk_autopilot.courier_ant.confirm": "Confirm",
+  "gui.letitwalk_autopilot.courier_ant.inventory": "Inventory",
+  "block.letitwalk_autopilot.gun_swivel": "Gun Swivel",
+  "block.letitwalk_autopilot.walker_round": "Walker Round",
+  "block.letitwalk_autopilot.ammo_container": "Ammo Container",
+  "message.letitwalk_autopilot.ammo_container.count": "Ammo: %s",
+  "message.letitwalk_autopilot.ammo_container.full": "The ammo container is full"
 }

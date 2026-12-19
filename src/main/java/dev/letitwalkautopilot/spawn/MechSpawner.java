@@ -284,7 +284,7 @@ public final class MechSpawner {
             }
         }
         if (autopilot != null && accessor.getBlockEntity(autopilot) instanceof AutopilotBlockEntity be) {
-            be.applyConfig(AutopilotBlockEntity.MODE_WANDER, profile.behavior());
+            be.applyConfig(AutopilotBlockEntity.MODE_WANDER, profile.behavior(), false);
             long id = level.random.nextLong();
             be.markWild(id, profile.sizeClass());
             world.seen(id, level.dimension().location().toString(), origin.getX() + size.getX() / 2.0,

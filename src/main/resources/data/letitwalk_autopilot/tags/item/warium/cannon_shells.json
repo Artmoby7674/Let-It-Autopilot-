@@ -1,0 +1,29 @@
+{
+  "replace": false,
+  "values": [
+    {
+      "id": "wariumce:solid_shell",
+      "required": false
+    },
+    {
+      "id": "wariumce:smoke_shell",
+      "required": false
+    },
+    {
+      "id": "wariumce:large_shell",
+      "required": false
+    },
+    {
+      "id": "wariumce:heat_shell",
+      "required": false
+    },
+    {
+      "id": "wariumce:flak_shell",
+      "required": false
+    },
+    {
+      "id": "wariumce:ap_shell",
+      "required": false
+    }
+  ]
+}

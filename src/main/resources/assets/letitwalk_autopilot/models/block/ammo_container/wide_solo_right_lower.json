@@ -1,0 +1,64 @@
+{
+ "parent": "minecraft:block/block",
+ "textures": {
+  "0": "letitwalk_autopilot:block/ammo_container_2x2",
+  "1": "letitwalk_autopilot:block/ammo_container_single",
+  "particle": "letitwalk_autopilot:block/ammo_container_2x2"
+ },
+ "elements": [
+  {
+   "from": [
+    0,
+    0,
+    0
+   ],
+   "to": [
+    16,
+    16,
+    16
+   ],
+   "faces": {
+    "north": {
+     "uv": [
+      0.0,
+      10.0,
+      2.0,
+      12.0
+     ],
+     "texture": "#0",
+     "cullface": "north"
+    },
+    "south": {
+     "uv": [
+      12.0,
+      2.0,
+      14.0,
+      4.0
+     ],
+     "texture": "#0",
+     "cullface": "south"
+    },
+    "east": {
+     "uv": [
+      4.0,
+      8.0,
+      8.0,
+      12.0
+     ],
+     "texture": "#1",
+     "cullface": "east"
+    },
+    "down": {
+     "uv": [
+      12.0,
+      4.0,
+      16.0,
+      8.0
+     ],
+     "texture": "#1",
+     "cullface": "down"
+    }
+   }
+  }
+ ]
+}

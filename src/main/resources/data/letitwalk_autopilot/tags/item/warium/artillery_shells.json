@@ -1,0 +1,21 @@
+{
+  "replace": false,
+  "values": [
+    {
+      "id": "wariumce:artillery_shell",
+      "required": false
+    },
+    {
+      "id": "wariumce:artillery_solid_shell",
+      "required": false
+    },
+    {
+      "id": "wariumce:gas_artillery_shell",
+      "required": false
+    },
+    {
+      "id": "wariumce:fire_artillery_shell",
+      "required": false
+    }
+  ]
+}

@@ -86,6 +86,7 @@ public final class TurretAssembly {
         if (turret == null || turret.isEmpty()) {
             return;   // nothing to turn, or the turret is part of the body
         }
+        addRiders(level, structure, pos, turret);
 
         int[] limits = level.getBlockEntity(pos) instanceof GunSwivelBlockEntity whole ? whole.limits() : null;
         // The head goes with the turret; the base is put back in the structure afterwards.
@@ -155,6 +156,42 @@ public final class TurretAssembly {
             }
         }
         return out;
+    }
+
+    /**
+     * Swivels standing on the turret go with it, and so does what they carry, even when the turret's glue leaves them
+     * out: a turret on a turret must turn with the one below it, not stay on the body.
+     */
+    private static void addRiders(ServerLevel level, SubLevel structure, BlockPos swivel, Set<BlockPos> turret) {
+        int limit = AutopilotConfig.SPEC.isLoaded() ? AutopilotConfig.MAX_TURRET_BLOCKS.get() : 2048;
+        ArrayDeque<BlockPos> check = new ArrayDeque<>(turret);
+        while (!check.isEmpty() && turret.size() < limit) {
+            BlockPos at = check.poll();
+            for (Direction d : Direction.values()) {
+                BlockPos n = at.relative(d);
+                if (n.equals(swivel) || turret.contains(n)) {
+                    continue;
+                }
+                BlockState s = level.getBlockState(n);
+                if (!(s.getBlock() instanceof GunSwivelBlock) || s.getValue(GunSwivelBlock.PART) != GunSwivelBlock.Part.WHOLE) {
+                    continue;
+                }
+                Direction up = s.getValue(GunSwivelBlock.FACING);
+                if (!n.relative(up.getOpposite()).equals(at)) {
+                    continue;   // touching the turret, but not standing on it
+                }
+                turret.add(n);
+                check.add(n);
+                Set<BlockPos> carried = gather(level, structure, n, up);
+                if (carried != null) {
+                    for (BlockPos c : carried) {
+                        if (!c.equals(swivel) && turret.add(c)) {
+                            check.add(c);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /**

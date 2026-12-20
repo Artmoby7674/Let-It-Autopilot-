@@ -30,7 +30,7 @@ public final class AutopilotNetwork {
     }
 
     public static void register(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar("1");
+        PayloadRegistrar registrar = event.registrar("2");   // bump whenever a payload is added or changes shape
         registrar.playToServer(SetConfigPayload.TYPE, SetConfigPayload.CODEC, AutopilotNetwork::handleSetConfig);
         registrar.playToServer(SavePlanPayload.TYPE, SavePlanPayload.CODEC, AutopilotNetwork::handleSavePlan);
         registrar.playToClient(GunSightPayload.TYPE, GunSightPayload.CODEC,

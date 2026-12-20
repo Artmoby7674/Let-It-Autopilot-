@@ -68,25 +68,15 @@ public final class WeaponSelect {
     @SubscribeEvent
     public static void onKey(InputEvent.Key event) {
         Minecraft mc = Minecraft.getInstance();
-        if (event.getAction() != InputConstants.PRESS || mc.screen != null || !available()
-                || (event.getModifiers() & GLFW.GLFW_MOD_SHIFT) == 0) {
+        if (event.getAction() != InputConstants.PRESS || mc.screen != null || !available()) {
             return;
         }
-        String letter = letter(event.getKey(), event.getScanCode());
-        if ("w".equals(letter)) {
+        InputConstants.Key key = InputConstants.getKey(event.getKey(), event.getScanCode());
+        if (WeaponKeys.PREVIOUS.isActiveAndMatches(key)) {
             select(selected - 1);
-        } else if ("x".equals(letter)) {
+        } else if (WeaponKeys.NEXT.isActiveAndMatches(key)) {
             select(selected + 1);
         }
-    }
-
-    /** The letter printed on a key in the current layout, lower case (or null). */
-    private static String letter(int key, int scanCode) {
-        String name = GLFW.glfwGetKeyName(key, scanCode);
-        if (name != null) {
-            return name.toLowerCase(java.util.Locale.ROOT);
-        }
-        return key == GLFW.GLFW_KEY_W ? "w" : key == GLFW.GLFW_KEY_X ? "x" : null;
     }
 
     private static void select(int row) {

@@ -70,9 +70,22 @@ public final class LegGlue {
             return exclude;
         }
         Map<BlockPos, Integer> group = ctx.group;
-        // Joints stay reachable, so a glue box that also covers a leg's hip joint does not cut the leg off.
+        // A hip joint stays reachable, so a glue box that also covers it does not cut the leg off. A joint that
+        // another joint points into is inside a leg (a hinge below a swivel, say), so the body leaves it alone even
+        // when it is set into body blocks.
         return new Excluding(exclude, origin -> p -> group.containsKey(p)
-                && !(ctx.level.getBlockState(p).getBlock() instanceof LegJointBlock));
+                && (!(ctx.level.getBlockState(p).getBlock() instanceof LegJointBlock) || facedByJoint(ctx.level, p)));
+    }
+
+    /** Whether a leg joint next to this block faces into it (the block starts or is part of a leg piece). */
+    private static boolean facedByJoint(ServerLevel level, BlockPos p) {
+        for (Direction d : Direction.values()) {
+            BlockState s = level.getBlockState(p.relative(d));
+            if (s.getBlock() instanceof LegJointBlock && s.getValue(LegJointBlock.FACING) == d.getOpposite()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

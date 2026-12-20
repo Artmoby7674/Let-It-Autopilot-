@@ -371,6 +371,22 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
         return be == null ? null : be.getBlockPos();
     }
 
+    /** The turret was folded back onto the base: forget it (the angle limits stay). */
+    void unlink() {
+        release();
+        turret = null;
+        head = null;
+        angle = 0;
+        lostTicks = 0;
+        retryCooldown = 100;
+        setChanged();
+    }
+
+    @Nullable
+    static BlockPos findHeadOn(SubLevel part, Direction facing) {
+        return findHead(part, facing);
+    }
+
     /** The base was broken or replaced: let the turret part go. */
     void release() {
         if (joint != null && joint.isValid()) {

@@ -45,7 +45,11 @@ public class AutopilotBlockEntity extends BlockEntity {
     public static final int MODE_OFF = 0;
     public static final int MODE_FOLLOW = 1;
     public static final int MODE_WANDER = 2;
-    public static final String[] MODE_NAMES = {"Off", "Follow", "Wander"};
+    /** The pilot drives; the guns only fire at the target the pilot locks, never on their own or where they look. */
+    public static final int MODE_WEAPONS = 3;
+    /** Stays where it is, turning on the spot to face what its guns shoot at; walks only on a Walker Plan trip. */
+    public static final int MODE_GUARD = 4;
+    public static final String[] MODE_NAMES = {"Off", "Follow", "Wander", "Weapons Control", "Guard"};
 
     public static final int BEHAVIOR_PASSIVE = 0;
     public static final int BEHAVIOR_AGGRESSIVE = 1;
@@ -151,7 +155,6 @@ public class AutopilotBlockEntity extends BlockEntity {
     private int wildSize;
     // Wild runtime
     private boolean chasing;             // a wild aggressive mech has spotted a player and is after them
-    private boolean gunOverride;         // guns keep firing on their own while a player pilots
     private int gunTimer;
     private int gunLinkTimer;
     private boolean hadCore;             // the core was found at least once since loading
@@ -182,18 +185,23 @@ public class AutopilotBlockEntity extends BlockEntity {
         return behavior;
     }
 
-    public boolean gunOverride() {
-        return gunOverride;
+    /** Whether this autopilot is in Weapons Control: the pilot drives and locks targets for the guns. */
+    public boolean weaponsControl() {
+        return mode == MODE_WEAPONS;
+    }
+
+    /** Whether the walker stands still apart from Walker Plan trips (Off or Weapons Control). */
+    private boolean idleMode() {
+        return mode == MODE_OFF || mode == MODE_WEAPONS;
     }
 
     /** Called from the network handler after the server checked the player and distance. */
-    public void applyConfig(int newMode, int newBehavior, boolean newGunOverride) {
-        this.gunOverride = newGunOverride;
-        this.mode = Mth.clamp(newMode, MODE_OFF, MODE_WANDER);
+    public void applyConfig(int newMode, int newBehavior) {
+        this.mode = Mth.clamp(newMode, MODE_OFF, MODE_GUARD);
         this.behavior = Mth.clamp(newBehavior, BEHAVIOR_PASSIVE, BEHAVIOR_GUARDIAN);
         this.wanderPoint = null;
         this.followed = null;      // a new setting picks the nearest player again
-        if (this.mode == MODE_OFF && level instanceof ServerLevel serverLevel) {
+        if (idleMode() && level instanceof ServerLevel serverLevel) {
             endTrip(serverLevel);
         }
         setChanged();
@@ -228,7 +236,7 @@ public class AutopilotBlockEntity extends BlockEntity {
             tickGuns(level);
         }
         boolean onTrip = tripStage != TRIP_NONE;
-        if (mode == MODE_OFF && !onTrip) {
+        if (idleMode() && !onTrip) {
             setSignals(0, 0, 0, 0);
             if (forceLoaded || !forceChecked) {
                 releaseForceLoad(level);   // also clears a ticket left over from before a restart
@@ -317,6 +325,10 @@ public class AutopilotBlockEntity extends BlockEntity {
             target = mech.add(away.scale(FLEE_DISTANCE));
         } else {
             target = resolveTarget(level, mech, forward, sub);
+        }
+        if (!onTrip && fleeTicks <= 0 && activeMode() == MODE_GUARD) {
+            guard(level, core, sub, mech, forward);
+            return;
         }
         if (onTrip && target != null && Math.hypot(target.x - mech.x, target.z - mech.z) > MAX_TRIP_DISTANCE) {
             // A target this far away is bad data (e.g. a plan saved by an older version), not a real trip.
@@ -417,6 +429,32 @@ public class AutopilotBlockEntity extends BlockEntity {
     }
 
     /**
+     * Guard: no walking, only turning on the spot to face what the guns are shooting at (eased like any other turn).
+     * With nothing to shoot, the turn eases out and the mech stands still.
+     */
+    private void guard(ServerLevel level, WalkerCoreBlockEntity core, SubLevel sub, Vec3 mech, Vec3 forward) {
+        walking = false;
+        Vec3 threat = dev.letitwalkautopilot.weapon.WalkerGuns.targetOf(level, sub);
+        double wanted = 0;
+        Vec3 toTarget = null;
+        if (threat != null) {
+            toTarget = Steering.horizontal(new Vec3(threat.x - mech.x, 0, threat.z - mech.z));
+            double rel = Steering.signedAngle(forward, toTarget);
+            double error = Math.signum(rel) * Math.max(0, Math.abs(rel) - TURN_DEADBAND);
+            double cap = turnCap(forward);
+            wanted = Mth.clamp(error * TURN_GAIN, -cap, cap);
+        }
+        turnSmoothed += Mth.clamp(wanted - turnSmoothed, -TURN_EASE, TURN_EASE);
+        lastTurnCommand = turnSmoothed;
+        drive(core, level, 0, turnSmoothed * turnDirection * AutopilotConfig.TURN_SIGN.get());
+        if (toTarget != null) {
+            updateSignals(mech, forward, toTarget);
+        } else {
+            setSignals(0, 0, 0, 0);
+        }
+    }
+
+    /**
      * Picks a gear from how far the mech still has to go: slow when close, faster the further it is, up to gear 5
      * (or whatever the shaft's speed allows, which drive() checks). It slows for sharp turns and changes gear at most
      * once a second, one step at a time, so it speeds up and slows down smoothly. Wander keeps a strolling pace.
@@ -463,7 +501,7 @@ public class AutopilotBlockEntity extends BlockEntity {
 
     /** Ends the trip, lets the sub-level unload again, and goes back to the HUD mode. */
     public void endTrip(ServerLevel level) {
-        if (mode == MODE_OFF) {
+        if (idleMode()) {
             releaseForceLoad(level);   // still active in a HUD mode: stay loaded
         }
         plan = null;
@@ -1083,11 +1121,12 @@ public class AutopilotBlockEntity extends BlockEntity {
     }
 
     /**
-     * Aggressive: aim and fire the walker's guns (whatever the mode). With a player on the controls, only when Gun
-     * Override is on.
+     * The guns' own targeting. Guard: always, even with a pilot on board. Weapons Control: never (the pilot's lock is
+     * handled by PilotWeapons). Otherwise only when Aggressive, and only while nobody pilots the walker.
      */
     private void tickGuns(ServerLevel level) {
-        if (behavior != BEHAVIOR_AGGRESSIVE) {
+        boolean guard = mode == MODE_GUARD && !wild;
+        if (mode == MODE_WEAPONS || behavior != BEHAVIOR_AGGRESSIVE && !guard) {
             return;
         }
         if (linkedCore == null || !isCore(level, linkedCore)) {
@@ -1102,7 +1141,7 @@ public class AutopilotBlockEntity extends BlockEntity {
             return;
         }
         boolean piloted = dev.letitwalkautopilot.weapon.WalkerPilots.pilot(level, core) != null;
-        dev.letitwalkautopilot.weapon.WalkerGuns.tick(level, core, wild, true, !piloted || gunOverride);
+        dev.letitwalkautopilot.weapon.WalkerGuns.tick(level, core, wild, true, !piloted || guard);
     }
 
     private static ServerPlayer nearestPlayer(ServerLevel level, Vec3 from, double radius) {
@@ -1170,7 +1209,6 @@ public class AutopilotBlockEntity extends BlockEntity {
         super.saveAdditional(tag, registries);
         tag.putInt("Mode", mode);
         tag.putInt("Behavior", behavior);
-        tag.putBoolean("GunOverride", gunOverride);
         if (!playerId.isEmpty()) {
             tag.put("PlayerId", playerId.save(registries));
         }
@@ -1197,7 +1235,10 @@ public class AutopilotBlockEntity extends BlockEntity {
         super.loadAdditional(tag, registries);
         mode = tag.getInt("Mode");
         behavior = tag.getInt("Behavior");
-        gunOverride = tag.getBoolean("GunOverride");
+        if (tag.getBoolean("GunOverride") && mode == MODE_OFF) {
+            mode = MODE_WEAPONS;   // saved before Weapons Control replaced the Gun Override switch
+        }
+        mode = Mth.clamp(mode, MODE_OFF, MODE_GUARD);
         playerId = tag.contains("PlayerId")
                 ? net.minecraft.world.item.ItemStack.parse(registries, tag.getCompound("PlayerId"))
                         .orElse(net.minecraft.world.item.ItemStack.EMPTY)

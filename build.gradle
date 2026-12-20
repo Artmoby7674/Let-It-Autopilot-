@@ -43,6 +43,8 @@ dependencies {
     compileOnly files("${modpackMods}/create-1.21.1-6.0.10.jar")
     compileOnly files("${modpackMods}/let_it_walk-0.1.5.jar")
     compileOnly files("${modpackMods}/sable-neoforge-1.21.1-2.0.6.jar")
+    // Sable Photomancy (optional): lets pasted walkers keep their gun swivels linked to their own turrets.
+    compileOnly files("${modpackMods}/sable-photomancy-1.0.1.jar")
     // Nested libraries inside Create (Ponder, Flywheel, Registrate) and Sable.
     compileOnly files(zipTree("${modpackMods}/create-1.21.1-6.0.10.jar").matching {
         include 'META-INF/jarjar/ponder-*.jar'

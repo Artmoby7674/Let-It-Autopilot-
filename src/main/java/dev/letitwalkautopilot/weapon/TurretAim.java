@@ -77,6 +77,10 @@ final class TurretAim {
         }
         if (auto == null) {
             // Following the pilot's look: only turrets carrying the selected kind; with None, every turret holds.
+            // In Weapons Control the look never moves the guns: they only turn to the pilot's lock.
+            if (PilotLock.weaponsControl(level, core)) {
+                return Double.NaN;
+            }
             String selected = PilotWeapons.selected(pilot);
             if (selected.isEmpty() || !PilotWeapons.carries(level, part, selected)) {
                 return Double.NaN;
@@ -197,6 +201,56 @@ final class TurretAim {
     }
 
     /**
+     * Whether a gun on {@code gunPart} may shoot at {@code target} from {@code from} as far as the swivels turning it
+     * allow: false when the target is outside one of their limits (the turret then stops at its limit, and the gun
+     * would only reach it with Warium's own aim). Guns not on a turret are always allowed.
+     */
+    static boolean withinLimits(ServerLevel level, SubLevel body, SubLevel gunPart, Vec3 from, Vec3 target) {
+        if (gunPart == body) {
+            return true;
+        }
+        Vec3 dir = target.subtract(from);
+        if (dir.lengthSqr() < 1.0e-6) {
+            return true;
+        }
+        dir = dir.normalize();
+        Pose3dc bodyPose = body.logicalPose();
+        dev.ryanhcode.sable.api.sublevel.SubLevelContainer container =
+                dev.ryanhcode.sable.api.sublevel.SubLevelContainer.getContainer(level);
+        if (container == null) {
+            return true;
+        }
+        for (GunSwivelBlockEntity swivel : GunSwivelBlockEntity.LOADED) {
+            if (swivel.getLevel() != level || swivel.turret() == null) {
+                continue;
+            }
+            SubLevel turret = container.getSubLevel(swivel.turret());
+            if (turret == null || !WariumCompat.parts(level, turret).contains(gunPart)) {
+                continue;   // this swivel does not turn the gun's part
+            }
+            SubLevel on = Sable.HELPER.getContaining(level, swivel.getBlockPos());
+            if (on == null) {
+                continue;
+            }
+            Direction f = swivel.getBlockState().getValue(GunSwivelBlock.FACING);
+            Vec3 axis = bodyPose.transformNormalInverse(
+                    on.logicalPose().transformNormal(Vec3.atLowerCornerOf(f.getNormal()))).normalize();
+            SightMath.Arc arc = arc(level, container, swivel, f, on, bodyPose, axis);
+            if (arc.free()) {
+                continue;
+            }
+            Vec3 limited = SightMath.limit(dir, List.of(arc), bodyPose::transformNormal);
+            if (limited.normalize().dot(dir) < LIMIT_SLACK) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Cosine of how far past a swivel's limit a target may be and still be shot at (about 3 degrees). */
+    private static final double LIMIT_SLACK = 0.9986;
+
+    /**
      * How far a swivel's guns may turn, in the body's space: about its axis, from the way its gun was built (the gun's
      * direction in its turret, which lines up with the part under the swivel when the turret is at 0).
      */
@@ -254,7 +308,7 @@ final class TurretAim {
             }
         }
         return new AutopilotNetwork.GunSightPayload(frame.body(), frame.freedom(), frame.axis(), frame.forward(), rays,
-                frame.arcs());
+                frame.arcs(), PilotLock.weaponsControl(level, core));
     }
 
     /** The walker this structure belongs to, or null. */
@@ -334,7 +388,7 @@ final class TurretAim {
 
     /** Where a Warium gun fires, in its plot: its facing, turned by its own aim (X / Z / Pitch) as Warium does. */
     @Nullable
-    private static Vec3 wariumAim(ServerLevel level, BlockPos pos) {
+    static Vec3 wariumAim(ServerLevel level, BlockPos pos) {
         BlockState state = level.getBlockState(pos);
         Direction facing = facing(state);
         if (facing == null) {
@@ -369,7 +423,7 @@ final class TurretAim {
      * cannons, doubled for bullets and shells when Ritchie's Projectile Library is installed (as Warium does). Shell
      * types differ a little; the middle one is used. 0 if unknown.
      */
-    private static float wariumSpeed(ServerLevel level, BlockPos pos) {
+    static float wariumSpeed(ServerLevel level, BlockPos pos) {
         String id = BuiltInRegistries.BLOCK.getKey(level.getBlockState(pos).getBlock()).getPath();
         BlockEntity be = level.getBlockEntity(pos);
         double barrels = be == null ? 0 : Math.max(0, be.getPersistentData().getDouble("Barrels"));
@@ -388,7 +442,7 @@ final class TurretAim {
     }
 
     /** A gun's ray starts past its own barrel: the first spot along it that is out of the gun's solid blocks. */
-    private static Vec3 clearOf(ServerLevel level, BlockPos gun, Vec3 dir) {
+    static Vec3 clearOf(ServerLevel level, BlockPos gun, Vec3 dir) {
         Vec3 at = Vec3.atCenterOf(gun);
         for (int i = 1; i <= 40; i++) {
             Vec3 p = at.add(dir.scale(i * 0.25));

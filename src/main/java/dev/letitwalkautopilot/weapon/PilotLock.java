@@ -29,7 +29,7 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * A pilot's target lock. With Gun Override on and a weapon kind selected, left click locks onto the structure or
+ * A pilot's target lock. With the autopilot in Weapons Control and a weapon kind selected, left click locks onto the structure or
  * entity under the pilot's look (clicking the ground or the sky lets go). The walker's swivels turn to it, the
  * selected kind fires at it on its own, and WariumCE radar and strike spear missiles launched from the walker fly to
  * it. The lock goes when its target does, when it gets too far, or when nobody has piloted the walker for a while.
@@ -71,8 +71,8 @@ public final class PilotLock {
     private PilotLock() {
     }
 
-    /** Whether the walker's autopilot has Gun Override on (checked again every second). */
-    static boolean gunOverride(ServerLevel level, WalkerCoreBlockEntity core) {
+    /** Whether the walker's autopilot is in Weapons Control (checked again every second). */
+    static boolean weaponsControl(ServerLevel level, WalkerCoreBlockEntity core) {
         long now = level.getGameTime();
         Override o = OVERRIDES.get(core);
         if (o != null && now - o.time() < OVERRIDE_CHECK && now >= o.time()) {
@@ -82,7 +82,7 @@ public final class PilotLock {
         SubLevel body = Sable.HELPER.getContaining(level, core.getBlockPos());
         if (body != null) {
             for (SubLevel part : WariumCompat.parts(level, WariumCompat.root(level, body))) {
-                if (PlotScan.find(part, AutopilotBlockEntity.class, AutopilotBlockEntity::gunOverride) != null) {
+                if (PlotScan.find(part, AutopilotBlockEntity.class, AutopilotBlockEntity::weaponsControl) != null) {
                     on = true;
                     break;
                 }
@@ -103,6 +103,25 @@ public final class PilotLock {
     static Vec3 point(UUID root) {
         Lock lock = LOCKS.get(root);
         return lock == null ? null : lock.point;
+    }
+
+    /** The locked target, for checking that a shot would hit it, or null. */
+    @Nullable
+    static WalkerGuns.Target target(UUID root) {
+        Lock lock = LOCKS.get(root);
+        if (lock == null || lock.point == null) {
+            return null;
+        }
+        Entity entity = lock.entity == null ? null : lock.level.getEntity(lock.entity);
+        UUID walker = null;
+        if (lock.sub != null) {
+            SubLevelContainer container = SubLevelContainer.getContainer(lock.level);
+            SubLevel sub = container == null ? null : container.getSubLevel(lock.sub);
+            if (sub != null) {
+                walker = WariumCompat.root(lock.level, sub).getUniqueId();
+            }
+        }
+        return new WalkerGuns.Target(lock.point, 3, walker, entity);
     }
 
     /** The locked target's velocity, in blocks per tick (zero when unknown). */

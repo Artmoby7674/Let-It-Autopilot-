@@ -71,19 +71,30 @@ public final class AutopilotNetwork {
      */
     public record GunSightPayload(java.util.UUID body, int freedom, net.minecraft.world.phys.Vec3 axis,
                                   net.minecraft.world.phys.Vec3 forward, java.util.List<GunRay> guns,
-                                  java.util.List<dev.letitwalkautopilot.util.SightMath.Arc> arcs)
+                                  java.util.List<dev.letitwalkautopilot.util.SightMath.Arc> arcs,
+                                  boolean weaponsControl)
             implements CustomPacketPayload {
         public static final Type<GunSightPayload> TYPE =
                 new Type<>(ResourceLocation.fromNamespaceAndPath(MODID, "gun_sight"));
 
-        public static final StreamCodec<ByteBuf, GunSightPayload> CODEC = StreamCodec.composite(
-                net.minecraft.core.UUIDUtil.STREAM_CODEC, GunSightPayload::body,
-                ByteBufCodecs.VAR_INT, GunSightPayload::freedom,
-                VEC3, GunSightPayload::axis,
-                VEC3, GunSightPayload::forward,
-                GunRay.CODEC.apply(ByteBufCodecs.list(64)), GunSightPayload::guns,
-                ARC.apply(ByteBufCodecs.list(16)), GunSightPayload::arcs,
-                GunSightPayload::new);
+        private static final StreamCodec<ByteBuf, java.util.List<GunRay>> RAYS = GunRay.CODEC.apply(ByteBufCodecs.list(64));
+        private static final StreamCodec<ByteBuf, java.util.List<dev.letitwalkautopilot.util.SightMath.Arc>> ARCS =
+                ARC.apply(ByteBufCodecs.list(16));
+
+        // Seven fields: one more than StreamCodec.composite takes, so written out by hand.
+        public static final StreamCodec<ByteBuf, GunSightPayload> CODEC = StreamCodec.of(
+                (buf, p) -> {
+                    net.minecraft.core.UUIDUtil.STREAM_CODEC.encode(buf, p.body());
+                    ByteBufCodecs.VAR_INT.encode(buf, p.freedom());
+                    VEC3.encode(buf, p.axis());
+                    VEC3.encode(buf, p.forward());
+                    RAYS.encode(buf, p.guns());
+                    ARCS.encode(buf, p.arcs());
+                    ByteBufCodecs.BOOL.encode(buf, p.weaponsControl());
+                },
+                buf -> new GunSightPayload(net.minecraft.core.UUIDUtil.STREAM_CODEC.decode(buf),
+                        ByteBufCodecs.VAR_INT.decode(buf), VEC3.decode(buf), VEC3.decode(buf), RAYS.decode(buf),
+                        ARCS.decode(buf), ByteBufCodecs.BOOL.decode(buf)));
 
         @Override
         public Type<? extends CustomPacketPayload> type() {
@@ -256,12 +267,12 @@ public final class AutopilotNetwork {
                 if (player.level() instanceof net.minecraft.server.level.ServerLevel serverLevel) {
                     be.claim(serverLevel);   // taking over a wild mech defeats it
                 }
-                be.applyConfig(payload.mode(), payload.behavior(), payload.gunOverride());
+                be.applyConfig(payload.mode(), payload.behavior());
             }
         });
     }
 
-    public record SetConfigPayload(BlockPos pos, int mode, int behavior, boolean gunOverride)
+    public record SetConfigPayload(BlockPos pos, int mode, int behavior)
             implements CustomPacketPayload {
         public static final Type<SetConfigPayload> TYPE =
                 new Type<>(ResourceLocation.fromNamespaceAndPath(MODID, "set_config"));
@@ -270,7 +281,6 @@ public final class AutopilotNetwork {
                 BlockPos.STREAM_CODEC, SetConfigPayload::pos,
                 ByteBufCodecs.VAR_INT, SetConfigPayload::mode,
                 ByteBufCodecs.VAR_INT, SetConfigPayload::behavior,
-                ByteBufCodecs.BOOL, SetConfigPayload::gunOverride,
                 SetConfigPayload::new);
 
         @Override

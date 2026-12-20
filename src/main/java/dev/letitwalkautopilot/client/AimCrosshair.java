@@ -44,6 +44,8 @@ import java.util.UUID;
 public final class AimCrosshair {
     private static final double RANGE = 256;
     private static final String MARK = "> ° <";
+    /** In Weapons Control: the guns do not follow the sight, they shoot at the pilot's lock. */
+    private static final String MARK_WEAPONS = ") ° (";
     private static final String DOT = ".";
     /** Longest a shell is followed, in ticks. */
     private static final int MAX_TICKS = 400;
@@ -223,6 +225,8 @@ public final class AimCrosshair {
         }
         int x = Math.round((ndcX + 1f) * 0.5f * g.guiWidth());
         int y = Math.round((1f - ndcY) * 0.5f * g.guiHeight());
-        g.drawString(font, MARK, x - font.width(MARK) / 2, y - font.lineHeight / 2, 0xFFFFFF, true);
+        AutopilotNetwork.GunSightPayload sight = GunSight.current();
+        String mark = sight != null && sight.weaponsControl() ? MARK_WEAPONS : MARK;
+        g.drawString(font, mark, x - font.width(mark) / 2, y - font.lineHeight / 2, 0xFFFFFF, true);
     }
 }

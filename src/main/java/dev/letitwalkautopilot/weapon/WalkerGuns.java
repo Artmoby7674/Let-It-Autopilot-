@@ -14,6 +14,8 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.TagKey;
 import net.minecraft.core.registries.Registries;
+import dev.letitwalkautopilot.util.SightRay;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.monster.Enemy;
@@ -28,7 +30,10 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
+import java.util.Optional;
+import java.util.Set;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -73,6 +78,8 @@ public final class WalkerGuns {
     private static final int SCAN_INTERVAL = 200;
     private static final int TARGET_TTL = 10;
     private static final int WILD_TTL = 40;
+    /** Longest a shell is followed when checking a shot (10 seconds). */
+    private static final int SHOT_TICKS = 200;
 
     record Gun(BlockPos pos, int tier, boolean pulse) {
     }
@@ -80,8 +87,11 @@ public final class WalkerGuns {
     private record Scan(long time, List<Gun> guns) {
     }
 
-    /** What a walker is shooting at: where to aim, and which gun sizes it allows. */
-    public record Target(Vec3 point, int tier, @Nullable UUID walker) {
+    /**
+     * What a walker is shooting at: where to aim, which gun sizes it allows, and what counts as hitting it (a
+     * structure, by its root, or an entity).
+     */
+    public record Target(Vec3 point, int tier, @Nullable UUID walker, @Nullable Entity entity) {
     }
 
     private record Wild(ServerLevel level, UUID root, Vec3 centre, double size, long time) {
@@ -106,7 +116,7 @@ public final class WalkerGuns {
 
     /**
      * Called by an autopilot every few ticks. {@code fire}: whether its guns may shoot (Aggressive, and not handed
-     * to a pilot unless Gun Override is on).
+     * to a pilot unless the autopilot is in Guard).
      */
     public static void tick(ServerLevel level, WalkerCoreBlockEntity core, boolean wild, boolean aggressive,
                             boolean fire) {
@@ -146,11 +156,12 @@ public final class WalkerGuns {
             return;
         }
         TARGETS.put(root.getUniqueId(), new Aim(target.point(), now));
+        Set<UUID> own = own(parts);
         for (SubLevel part : parts) {
             Pose3dc pose = part.logicalPose();
             for (Gun gun : guns(level, part)) {
                 if (gun.tier() <= target.tier()) {
-                    aimAndFire(level, pose, gun, target.point(), now);
+                    aimAndFire(level, body, part, pose, gun, target, own, now);
                 }
             }
         }
@@ -163,6 +174,12 @@ public final class WalkerGuns {
 
     static boolean inRange(Pose3dc pose, Gun gun, Vec3 target) {
         return target.distanceTo(pose.transformPosition(Vec3.atCenterOf(gun.pos()))) <= RANGE[gun.tier()];
+    }
+
+    /** Where the guns of the walker {@code any} belongs to are aimed now, or null when it has no target. */
+    @Nullable
+    public static Vec3 targetOf(ServerLevel level, SubLevel any) {
+        return target(level, WariumCompat.root(level, any));
     }
 
     /** Where this walker's guns are aimed now (for its turrets), or null when it has no target. */
@@ -248,13 +265,13 @@ public final class WalkerGuns {
 
     private static Target entityTarget(LivingEntity entity, Vec3 from) {
         Vec3 point = entity.getBoundingBox().getCenter();
-        return point.distanceTo(from) <= RANGE[TIER_SMALL] + 8 ? new Target(point, TIER_SMALL, null)
-                : new Target(point, 0, null);   // out of small-gun range: aim, but nothing may fire yet
+        return point.distanceTo(from) <= RANGE[TIER_SMALL] + 8 ? new Target(point, TIER_SMALL, null, entity)
+                : new Target(point, 0, null, entity);   // out of small-gun range: aim, but nothing may fire yet
     }
 
     private static Target walkerTarget(Vec3 point, double theirSize, double ourSize, UUID walker) {
         int tier = theirSize < ourSize * SMALLER ? TIER_MEDIUM : TIER_LARGE;
-        return new Target(point, tier, walker);
+        return new Target(point, tier, walker, null);
     }
 
     private static Vec3 centre(SubLevel sub) {
@@ -264,14 +281,131 @@ public final class WalkerGuns {
 
     // ---------------------------------------------------------------- aim and fire
 
-    private static void aimAndFire(ServerLevel level, Pose3dc pose, Gun gun, Vec3 target, long now) {
+    private static void aimAndFire(ServerLevel level, SubLevel body, SubLevel part, Pose3dc pose, Gun gun,
+                                   Target target, Set<UUID> own, long now) {
         Vec3 from = pose.transformPosition(Vec3.atCenterOf(gun.pos()));
-        if (target.distanceTo(from) > RANGE[gun.tier()]) {
+        if (target.point().distanceTo(from) > RANGE[gun.tier()]) {
             return;
         }
-        if (aim(level, pose, gun.pos(), target)) {
+        if (aimAt(level, pose, gun.pos(), target.point()) && clearShot(level, body, part, pose, gun, target, own)) {
             fire(level, gun, now);
         }
+    }
+
+    /** The walker's own structures (body and turrets), which its shots fly past. */
+    static Set<UUID> own(List<SubLevel> parts) {
+        Set<UUID> own = new HashSet<>();
+        for (SubLevel p : parts) {
+            own.add(p.getUniqueId());
+        }
+        return own;
+    }
+
+    /** Like {@link #aim}, aiming high enough that the shell falls onto {@code target} (as the landing dots fly). */
+    static boolean aimAt(ServerLevel level, Pose3dc pose, BlockPos pos, Vec3 target) {
+        return aim(level, pose, pos, lift(level, pose, pos, target));
+    }
+
+    /**
+     * Whether a gun, as it is aimed now, would hit the target: within the limits of the swivels turning it, and with
+     * its shell's path (falling like the landing dots) reaching the target before the ground or anything else.
+     */
+    static boolean clearShot(ServerLevel level, SubLevel body, SubLevel part, Pose3dc pose, Gun gun, Target target,
+                             Set<UUID> own) {
+        Vec3 centre = pose.transformPosition(Vec3.atCenterOf(gun.pos()));
+        if (!TurretAim.withinLimits(level, body, part, centre, target.point())) {
+            return false;
+        }
+        Vec3 local = TurretAim.wariumAim(level, gun.pos());
+        if (local == null) {
+            return false;
+        }
+        Vec3 from = pose.transformPosition(TurretAim.clearOf(level, gun.pos(), local));
+        Vec3 dir = pose.transformNormal(local).normalize();
+        return hits(level, from, dir, TurretAim.wariumSpeed(level, gun.pos()), RANGE[gun.tier()] + 32, own, target);
+    }
+
+    /** Follows a shell (each tick: move, lose 1% of its speed, fall 0.05; no known speed: a straight line). */
+    private static boolean hits(ServerLevel level, Vec3 from, Vec3 dir, float speed, double maxDistance,
+                                Set<UUID> own, Target target) {
+        boolean straight = speed <= 0f;
+        Vec3 pos = from;
+        Vec3 vel = dir.scale(straight ? 4.0 : speed);
+        double travelled = 0;
+        int minY = level.getMinBuildHeight() - 16;
+        AABB box = target.entity() == null ? null : target.entity().getBoundingBox().inflate(0.3);
+        for (int tick = 0; tick < SHOT_TICKS; tick++) {
+            Vec3 next = pos.add(vel);
+            SightRay.Hit hit = SightRay.hit(level, pos, next, null, own, SubLevel::logicalPose);
+            double blocked = hit == null ? Double.MAX_VALUE : hit.world().distanceToSqr(pos);
+            if (box != null) {
+                Optional<Vec3> at = box.clip(pos, next);
+                if (at.isPresent() && at.get().distanceToSqr(pos) <= blocked) {
+                    return true;
+                }
+            }
+            if (hit != null) {
+                return target.walker() != null && hit.sub() != null
+                        && WariumCompat.root(level, hit.sub()).getUniqueId().equals(target.walker());
+            }
+            travelled += vel.length();
+            pos = next;
+            if (travelled > maxDistance || pos.y < minY) {
+                return false;
+            }
+            if (!straight) {
+                vel = vel.scale(0.99).add(0, -0.05, 0);
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The spot to aim at so a shell from the gun at {@code pos} comes down on {@code target}: raised by the drop over
+     * that distance (worked out a few times over, as raising the aim changes the drop). The target itself for guns
+     * with no known shell speed, and no higher than a 45 degree shot.
+     */
+    private static Vec3 lift(ServerLevel level, Pose3dc pose, BlockPos pos, Vec3 target) {
+        float speed = TurretAim.wariumSpeed(level, pos);
+        if (speed <= 0f) {
+            return target;
+        }
+        Vec3 from = pose.transformPosition(Vec3.atCenterOf(pos));
+        double reach = Math.hypot(target.x - from.x, target.z - from.z);
+        if (reach < 1) {
+            return target;
+        }
+        Vec3 aim = target;
+        for (int i = 0; i < 6; i++) {
+            double y = heightAt(from, aim.subtract(from).normalize(), speed, reach);
+            if (Double.isNaN(y)) {
+                break;
+            }
+            double miss = target.y - y;
+            if (Math.abs(miss) < 0.05) {
+                break;
+            }
+            aim = new Vec3(aim.x, Math.min(aim.y + miss, from.y + reach), aim.z);
+        }
+        return aim;
+    }
+
+    /** The height of a shell when it has gone {@code reach} blocks sideways, or NaN if it never gets that far. */
+    private static double heightAt(Vec3 from, Vec3 dir, double speed, double reach) {
+        Vec3 pos = from;
+        Vec3 vel = dir.scale(speed);
+        for (int tick = 0; tick < SHOT_TICKS; tick++) {
+            Vec3 next = pos.add(vel);
+            double before = Math.hypot(pos.x - from.x, pos.z - from.z);
+            double after = Math.hypot(next.x - from.x, next.z - from.z);
+            if (after >= reach) {
+                double t = (reach - before) / Math.max(1.0e-6, after - before);
+                return pos.y + (next.y - pos.y) * t;
+            }
+            pos = next;
+            vel = vel.scale(0.99).add(0, -0.05, 0);
+        }
+        return Double.NaN;
     }
 
     /**

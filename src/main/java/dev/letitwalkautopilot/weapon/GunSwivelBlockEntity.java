@@ -4,6 +4,9 @@ import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
 import dev.letitwalkautopilot.config.AutopilotConfig;
 import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.api.physics.constraint.ConstraintJointAxis;
+import dev.ryanhcode.sable.api.physics.constraint.GenericConstraintConfiguration;
+import dev.ryanhcode.sable.api.physics.constraint.GenericConstraintHandle;
 import dev.ryanhcode.sable.api.physics.constraint.RotaryConstraintConfiguration;
 import dev.ryanhcode.sable.api.physics.constraint.RotaryConstraintHandle;
 import dev.ryanhcode.sable.api.physics.mass.MassData;
@@ -19,6 +22,7 @@ import net.minecraft.nbt.NbtUtils;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.state.BlockState;
 import org.jetbrains.annotations.Nullable;
+import org.joml.Quaterniond;
 import org.joml.Vector3d;
 
 import java.util.List;
@@ -43,6 +47,18 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
     private double angle;
     @Nullable
     private RotaryConstraintHandle joint;
+    /** Hard stops at the angle limits, so recoil or a push cannot swing the turret past them. */
+    @Nullable
+    private GenericConstraintHandle stop;
+    private float stopLo = Float.NaN;
+    private float stopHi = Float.NaN;
+    /** The angle given to the motor: follows {@link #angle} at most at the turret's turning speed. */
+    private double driven = Double.NaN;
+    /** A little extra turn that builds up against a steady push (a spring, a lopsided load) to cancel it. */
+    private double hold;
+    /** Turning speed in radians per tick, from the weight on the swivel (looked at every second). */
+    private double speed = Double.NaN;
+    private int weighTimer;
     private int onStructureTicks;
     private int retryCooldown;
     private int lostTicks;
@@ -171,6 +187,9 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
         this.head = headPos;
         this.angle = 0;
         this.joint = null;
+        removeStop();
+        this.driven = Double.NaN;
+        this.hold = 0;
         setChanged();
     }
 
@@ -181,6 +200,9 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
         if (container == null || !(parent instanceof ServerSubLevel parentSub)
                 || !(part instanceof ServerSubLevel partSub) || partSub.isRemoved()) {
             joint = null;
+            removeStop();
+            driven = Double.NaN;
+            hold = 0;
             if (++lostTicks > LOST_LIMIT) {
                 // The turret is gone: become a whole swivel again (it re-splits if something is built on it).
                 level.setBlock(worldPosition, getBlockState().setValue(GunSwivelBlock.PART, GunSwivelBlock.Part.WHOLE), 3);
@@ -189,15 +211,26 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
         }
         lostTicks = 0;
         Direction facing = getBlockState().getValue(GunSwivelBlock.FACING);
+        double sign = TurretAim.positiveWay(server, facing, partSub);
         // While the walker is piloted, turn toward where the pilot looks.
         double aimed = TurretAim.aim(server, worldPosition, facing, parentSub, partSub, angle);
-        aimed = limit(Double.isNaN(aimed) ? angle : aimed, TurretAim.positiveWay(server, facing, partSub));
+        aimed = limit(Double.isNaN(aimed) ? angle : aimed, sign);
         if (Math.abs(aimed - angle) > 1.0e-3) {
             angle = aimed;
             setChanged();
         }
         Vector3d axis = new Vector3d(facing.getStepX(), facing.getStepY(), facing.getStepZ());
+        boolean rebuilt = false;
         if (joint == null || !joint.isValid()) {
+            rebuilt = true;
+            if (head == null || !isHead(server, head, facing)) {
+                // A pasted copy may not know where its head block went: look for it on the turret.
+                BlockPos found = findHead(partSub, facing);
+                if (found != null) {
+                    head = found;
+                    setChanged();
+                }
+            }
             BlockPos headPos = head == null ? partSub.getPlot().getCenterBlock() : head;
             joint = container.physicsSystem().getPipeline().addConstraint(parentSub, partSub,
                     new RotaryConstraintConfiguration(
@@ -215,9 +248,127 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
         if (mass != null && !mass.isInvalid()) {
             inertia = Math.max(10, mass.getInertiaTensor().transform(new Vector3d(axis)).dot(axis));
         }
-        double stiffness = AutopilotConfig.SPEC.isLoaded() ? AutopilotConfig.TURRET_STIFFNESS.get() : 30;
-        double damping = AutopilotConfig.SPEC.isLoaded() ? AutopilotConfig.TURRET_DAMPING.get() : 10;
-        joint.setMotor(RotaryConstraintHandle.DEFAULT_AXIS, angle, stiffness * inertia, damping * inertia, false, 0);
+        double stiffness = AutopilotConfig.SPEC.isLoaded() ? AutopilotConfig.TURRET_STIFFNESS.get() : 200;
+        double damping = AutopilotConfig.SPEC.isLoaded() ? AutopilotConfig.TURRET_DAMPING.get() : 30;
+        updateStop(container, parentSub, partSub, axis, sign, rebuilt);
+
+        // Where the turret really is, about the axis (0 = as built), kept continuous with what the motor is given.
+        Quaterniond rel = new Quaterniond(parentSub.logicalPose().orientation()).conjugate()
+                .mul(partSub.logicalPose().orientation());
+        double actual = 2 * Math.atan2(rel.x * axis.x + rel.y * axis.y + rel.z * axis.z, rel.w);
+        if (--weighTimer <= 0 || Double.isNaN(speed)) {
+            weighTimer = 20;
+            speed = turnSpeed(server, partSub);
+        }
+        if (Double.isNaN(driven)) {
+            driven = angle + wrap(actual - angle);   // just loaded or rebuilt: start from where it is
+        }
+        // Heavy turrets turn slowly: the motor's aim moves toward the wanted angle at the turret's speed.
+        driven += Math.max(-speed, Math.min(speed, angle - driven));
+        double error = wrap(driven - actual);
+        if (Math.abs(angle - driven) < 1.0e-3 && Math.abs(error) < HOLD_WINDOW) {
+            // Settled but pushed off the aim: lean a little further into the push until it sits on the aim.
+            hold = Math.max(-MAX_HOLD, Math.min(MAX_HOLD, hold + error * HOLD_GAIN));
+        } else {
+            hold *= 0.95;   // turning: let the correction fade so it does not overshoot
+        }
+        // Never push past a limit: the hard stop is there, and leaning on it would only make it shake.
+        double target = driven + hold;
+        float[] range = range(sign);
+        if (!Float.isInfinite(range[0]) && target < range[0]) {
+            target = range[0];
+        }
+        if (!Float.isInfinite(range[1]) && target > range[1]) {
+            target = range[1];
+        }
+        joint.setMotor(RotaryConstraintHandle.DEFAULT_AXIS, target, stiffness * inertia, damping * inertia, false, 0);
+    }
+
+    /** Share of the remaining aim error added to the hold correction each tick (about a second to settle). */
+    private static final double HOLD_GAIN = 0.05;
+    /** The most the hold correction leans into a push, in radians (about 35 degrees). */
+    private static final double MAX_HOLD = 0.6;
+    /** Aim errors larger than this (radians) are not a steady push but a hit or a big swing: no correction. */
+    private static final double HOLD_WINDOW = 0.35;
+
+    /**
+     * Turning speed from the weight on the swivel (its turret and everything on top of it): light turrets at the full
+     * speed, heavier ones slower by the square root of how much heavier they are, never below the slowest speed.
+     */
+    private static double turnSpeed(ServerLevel level, SubLevel part) {
+        double mass = 0;
+        for (SubLevel p : WariumCompat.parts(level, part)) {
+            if (p instanceof ServerSubLevel s) {
+                MassData m = s.getMassTracker();
+                if (m != null && !m.isInvalid()) {
+                    mass += m.getMass();
+                }
+            }
+        }
+        boolean cfg = AutopilotConfig.SPEC.isLoaded();
+        double fast = cfg ? AutopilotConfig.TURRET_SPEED_LIGHT.get() : 240;
+        double slow = Math.min(fast, cfg ? AutopilotConfig.TURRET_SPEED_HEAVY.get() : 30);
+        double light = cfg ? AutopilotConfig.TURRET_LIGHT_MASS.get() : 10;
+        double degrees = mass <= light ? fast : fast * Math.sqrt(light / mass);
+        return Math.toRadians(Math.max(slow, Math.min(fast, degrees))) / 20.0;
+    }
+
+    /**
+     * Keeps the hard stops in step with the angle limits: a second joint between the body and the turret that only
+     * limits the turn about the swivel's axis (same zero as the turning joint: the turret as built). None while free.
+     */
+    private void updateStop(ServerSubLevelContainer container, ServerSubLevel parentSub, ServerSubLevel partSub,
+                            Vector3d axis, double sign, boolean rebuilt) {
+        float[] range = range(sign);
+        if (Float.isInfinite(range[0]) && Float.isInfinite(range[1])) {
+            removeStop();
+            return;
+        }
+        float lo = Float.isInfinite(range[0]) ? (float) -Math.PI : range[0];
+        float hi = Float.isInfinite(range[1]) ? (float) Math.PI : range[1];
+        if (rebuilt || stop == null || !stop.isValid()) {
+            removeStop();
+            BlockPos headPos = head == null ? partSub.getPlot().getCenterBlock() : head;
+            Quaterniond frame = new Quaterniond().rotationTo(1, 0, 0, axis.x, axis.y, axis.z);
+            stop = container.physicsSystem().getPipeline().addConstraint(parentSub, partSub,
+                    new GenericConstraintConfiguration(
+                            new Vector3d(worldPosition.getX() + 0.5, worldPosition.getY() + 0.5, worldPosition.getZ() + 0.5),
+                            new Vector3d(headPos.getX() + 0.5, headPos.getY() + 0.5, headPos.getZ() + 0.5),
+                            frame, new Quaterniond(frame), java.util.Set.of()));
+            if (stop == null) {
+                return;
+            }
+            stop.setContactsEnabled(false);
+        }
+        if (lo != stopLo || hi != stopHi) {
+            stop.setLimit(ConstraintJointAxis.ANGULAR_X, lo, hi);
+            stopLo = lo;
+            stopHi = hi;
+        }
+    }
+
+    private void removeStop() {
+        if (stop != null && stop.isValid()) {
+            stop.remove();
+        }
+        stop = null;
+        stopLo = Float.NaN;
+        stopHi = Float.NaN;
+    }
+
+    private static boolean isHead(ServerLevel level, BlockPos pos, Direction facing) {
+        BlockState state = level.getBlockState(pos);
+        return state.getBlock() instanceof GunSwivelBlock && state.getValue(GunSwivelBlock.PART) == GunSwivelBlock.Part.HEAD
+                && state.getValue(GunSwivelBlock.FACING) == facing;
+    }
+
+    /** The head block of a swivel facing this way on the turret part, or null. */
+    @Nullable
+    private static BlockPos findHead(SubLevel part, Direction facing) {
+        GunSwivelBlockEntity be = dev.letitwalkautopilot.util.PlotScan.find(part, GunSwivelBlockEntity.class,
+                b -> b.getBlockState().getValue(GunSwivelBlock.PART) == GunSwivelBlock.Part.HEAD
+                        && b.getBlockState().getValue(GunSwivelBlock.FACING) == facing);
+        return be == null ? null : be.getBlockPos();
     }
 
     /** The base was broken or replaced: let the turret part go. */
@@ -226,6 +377,9 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
             joint.remove();
         }
         joint = null;
+        removeStop();
+        driven = Double.NaN;
+        hold = 0;
     }
 
     /** Loaded swivels on the server, so turrets can be traced back to the body they sit on. */
@@ -257,11 +411,17 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
             tag.put("Head", NbtUtils.writeBlockPos(head));
         }
         tag.putDouble("Angle", angle);
+        if (!clientPacket) {
+            SwivelCopy.schematic(tag, dev.ryanhcode.sable.api.schematic.SubLevelSchematicSerializationContext.Type.SAVE);
+        }
     }
 
     @Override
     protected void read(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket) {
         super.read(tag, registries, clientPacket);
+        if (!clientPacket) {
+            SwivelCopy.schematic(tag, dev.ryanhcode.sable.api.schematic.SubLevelSchematicSerializationContext.Type.PLACE);
+        }
         turret = tag.hasUUID("Turret") ? tag.getUUID("Turret") : null;
         head = NbtUtils.readBlockPos(tag, "Head").orElse(null);
         angle = tag.getDouble("Angle");

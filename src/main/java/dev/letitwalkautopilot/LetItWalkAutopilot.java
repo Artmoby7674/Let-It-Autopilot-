@@ -24,6 +24,11 @@ public final class LetItWalkAutopilot {
         dev.letitwalkautopilot.ant.CourierAnts.register(modBus);
         modBus.addListener(AutopilotNetwork::register);
         modBus.addListener(AutopilotBlocks::addToCreativeTab);
+        modBus.addListener((net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent e) -> e.enqueueWork(() -> {
+            if (net.neoforged.fml.ModList.get().isLoaded("sable_schematic_api")) {
+                dev.letitwalkautopilot.weapon.SwivelPhotomancy.register();
+            }
+        }));
         container.registerConfig(ModConfig.Type.COMMON, AutopilotConfig.SPEC);
         NeoForge.EVENT_BUS.register(new MechSpawner());
         ForceLoad.init();

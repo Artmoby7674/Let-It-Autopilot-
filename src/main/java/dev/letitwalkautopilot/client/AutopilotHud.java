@@ -32,10 +32,7 @@ import org.lwjgl.glfw.GLFW;
 @EventBusSubscriber(modid = LetItWalkAutopilot.MODID, value = Dist.CLIENT)
 public final class AutopilotHud {
     private static final int TAB_MODE = 0;
-    private static final int TAB_BEHAVIOR = 1;
-    private static final int TAB_GUN_OVERRIDE = 2;
-    private static final String[] TAB_NAMES = {"Mode", "Behavior", "Gun Override"};
-    private static final String[] OFF_ON = {"Off", "On"};
+    private static final String[] TAB_NAMES = {"Mode", "Behavior"};
 
     private static final int PANEL_WIDTH = 196;
     private static final int PANEL_HEIGHT = 74;
@@ -60,7 +57,6 @@ public final class AutopilotHud {
     private static int tab;
     private static int mode;
     private static int behavior;
-    private static int gunOverride;
 
     private static float tabScroll;
     private static float optionScroll;
@@ -84,7 +80,6 @@ public final class AutopilotHud {
         pos = blockPos.immutable();
         mode = ap.mode();
         behavior = ap.behavior();
-        gunOverride = ap.gunOverride() ? 1 : 0;
         tab = TAB_MODE;
         tabScroll = tab;
         optionTarget = selectedOption();
@@ -101,12 +96,11 @@ public final class AutopilotHud {
     }
 
     private static int selectedOption() {
-        return tab == TAB_MODE ? mode : tab == TAB_BEHAVIOR ? behavior : gunOverride;
+        return tab == TAB_MODE ? mode : behavior;
     }
 
     private static String[] options() {
-        return tab == TAB_MODE ? AutopilotBlockEntity.MODE_NAMES
-                : tab == TAB_BEHAVIOR ? AutopilotBlockEntity.BEHAVIOR_NAMES : OFF_ON;
+        return tab == TAB_MODE ? AutopilotBlockEntity.MODE_NAMES : AutopilotBlockEntity.BEHAVIOR_NAMES;
     }
 
     // ---------------------------------------------------------------- input
@@ -143,10 +137,8 @@ public final class AutopilotHud {
         int count = options().length;
         if (tab == TAB_MODE) {
             mode = clamp(mode + step, 0, count - 1);
-        } else if (tab == TAB_BEHAVIOR) {
-            behavior = clamp(behavior + step, 0, count - 1);
         } else {
-            gunOverride = clamp(gunOverride + step, 0, count - 1);
+            behavior = clamp(behavior + step, 0, count - 1);
         }
         optionTarget = selectedOption();
         send();
@@ -176,7 +168,7 @@ public final class AutopilotHud {
 
     private static void send() {
         if (pos != null) {
-            PacketDistributor.sendToServer(new SetConfigPayload(pos, mode, behavior, gunOverride == 1));
+            PacketDistributor.sendToServer(new SetConfigPayload(pos, mode, behavior));
         }
     }
 

@@ -27,6 +27,9 @@ public final class AutopilotConfig {
     public static final ModConfigSpec.DoubleValue CANNON_RECOIL;
     public static final ModConfigSpec.DoubleValue TURRET_STIFFNESS;
     public static final ModConfigSpec.DoubleValue TURRET_DAMPING;
+    public static final ModConfigSpec.DoubleValue TURRET_SPEED_LIGHT;
+    public static final ModConfigSpec.DoubleValue TURRET_SPEED_HEAVY;
+    public static final ModConfigSpec.DoubleValue TURRET_LIGHT_MASS;
     public static final ModConfigSpec.DoubleValue LIGHT_RELOAD_SECONDS;
     public static final ModConfigSpec.DoubleValue HEAVY_RELOAD_SECONDS;
     public static final ModConfigSpec.DoubleValue MISSILE_RELOAD_SECONDS;
@@ -97,12 +100,22 @@ public final class AutopilotConfig {
                         "Warium's own recoil units (Warium's defaults: battle cannon 200, artillery 320). Warium's speed",
                         "scaling and its wariumBlockWeaponRecoil gamerule still apply. 0 keeps Warium's own values.")
                 .defineInRange("cannonRecoil", 400.0, 0.0, 100000.0);
-        TURRET_STIFFNESS = b.comment("How hard a gun swivel's motor pulls its turret to the aim angle, per unit of the",
-                        "turret's inertia. Higher turns faster but can shake.")
-                .defineInRange("turretStiffness", 30.0, 1.0, 1000.0);
+        TURRET_STIFFNESS = b.comment("How hard a gun swivel's motor holds its turret on the aim angle, per unit of the",
+                        "turret's inertia. Higher resists recoil and pushes (springs, players) better. How fast turrets",
+                        "turn is set by the turret speeds below, not by this.")
+                .defineInRange("turretHoldStiffness", 200.0, 1.0, 5000.0);
         TURRET_DAMPING = b.comment("How much a gun swivel's motor resists turning speed, per unit of inertia. Raise it if",
                         "turrets overshoot and wobble.")
-                .defineInRange("turretDamping", 10.0, 0.0, 1000.0);
+                .defineInRange("turretHoldDamping", 30.0, 0.0, 5000.0);
+        TURRET_SPEED_LIGHT = b.comment("How fast a light turret turns, in degrees per second. Heavier turrets turn slower:",
+                        "this divided by the square root of (their weight / turretLightWeight).")
+                .defineInRange("turretSpeedLight", 240.0, 1.0, 3600.0);
+        TURRET_SPEED_HEAVY = b.comment("The slowest any turret turns, in degrees per second, however heavy it is.")
+                .defineInRange("turretSpeedHeavy", 30.0, 1.0, 3600.0);
+        TURRET_LIGHT_MASS = b.comment("Weight up to which a turret counts as light and turns at turretSpeedLight, in",
+                        "Sable's mass units (about 1 per ordinary block). Everything on the swivel counts, turrets on",
+                        "top of it included.")
+                .defineInRange("turretLightWeight", 10.0, 0.1, 100000.0);
         LIGHT_RELOAD_SECONDS = b.comment("Seconds before an empty machine gun, autocannon drum or smoke launcher on a walker or",
                         "ship is refilled from its ammo containers (WariumCE).")
                 .defineInRange("lightReloadSeconds", 0.0, 0.0, 600.0);

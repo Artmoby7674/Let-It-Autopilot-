@@ -38,7 +38,7 @@ public final class PilotWeapons {
     private record Choice(String id, boolean held) {
     }
 
-    /** Clicks waiting to lock a target (Gun Override on), by pilot. */
+    /** Clicks waiting to lock a target (Weapons Control), by pilot. */
     private static final java.util.Set<UUID> CLICKED = new java.util.HashSet<>();
 
     private static final Map<UUID, Choice> CHOICES = new HashMap<>();
@@ -145,20 +145,25 @@ public final class PilotWeapons {
             return;
         }
         long now = level.getGameTime();
-        if (PilotLock.gunOverride(level, core)) {
-            // Gun Override: a click locks a target, and the selected kind fires at the lock on its own.
+        if (PilotLock.weaponsControl(level, core)) {
+            // Weapons Control: a click locks a target, and the selected kind fires at the lock on its own.
             if (CLICKED.remove(pilot.getUUID())) {
                 PilotLock.click(level, pilot, core);
             }
             SubLevel root = WariumCompat.root(level, body);
-            Vec3 lock = PilotLock.point(root.getUniqueId());
+            WalkerGuns.Target lock = PilotLock.target(root.getUniqueId());
             if (lock != null) {
-                WalkerGuns.lockTarget(root.getUniqueId(), lock, now);
-                for (SubLevel part : WariumCompat.parts(level, root)) {
+                WalkerGuns.lockTarget(root.getUniqueId(), lock.point(), now);
+                List<SubLevel> parts = WariumCompat.parts(level, root);
+                java.util.Set<java.util.UUID> own = WalkerGuns.own(parts);
+                for (SubLevel part : parts) {
                     Pose3dc pose = part.logicalPose();
                     for (WalkerGuns.Gun gun : WalkerGuns.guns(level, part)) {
+                        // Fires only when the shell would actually reach the lock (see WalkerGuns.clearShot).
                         if (choice.id().equals(BuiltInRegistries.BLOCK.getKey(level.getBlockState(gun.pos()).getBlock()).toString())
-                                && WalkerGuns.inRange(pose, gun, lock) && WalkerGuns.aim(level, pose, gun.pos(), lock)) {
+                                && WalkerGuns.inRange(pose, gun, lock.point())
+                                && WalkerGuns.aimAt(level, pose, gun.pos(), lock.point())
+                                && WalkerGuns.clearShot(level, body, part, pose, gun, lock, own)) {
                             WalkerGuns.fire(level, gun, now);
                         }
                     }
@@ -167,7 +172,7 @@ public final class PilotWeapons {
             return;
         }
         CLICKED.remove(pilot.getUUID());
-        PilotLock.drop(level, core, pilot);   // Gun Override was turned off: no lock
+        PilotLock.drop(level, core, pilot);   // not in Weapons Control: no lock
         Vec3 target = TurretAim.lookSpot(level, pilot, core);
         boolean pulse = choice.held() && PULSED.putIfAbsent(pilot.getUUID(), true) == null;
         for (SubLevel part : WariumCompat.parts(level, WariumCompat.root(level, body))) {

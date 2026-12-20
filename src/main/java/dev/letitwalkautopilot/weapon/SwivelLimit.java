@@ -1,6 +1,5 @@
 package dev.letitwalkautopilot.weapon;
 
-import com.mojang.blaze3d.vertex.PoseStack;
 import com.simibubi.create.foundation.blockEntity.SmartBlockEntity;
 import com.simibubi.create.foundation.blockEntity.behaviour.BehaviourType;
 import com.simibubi.create.foundation.blockEntity.behaviour.ValueBoxTransform;
@@ -157,11 +156,6 @@ public class SwivelLimit extends ScrollValueBehaviour {
             Vec3 diff = localHit.subtract(offset);
             diff = diff.subtract(normal.scale(diff.dot(normal)));
             return diff.length() < getScale() * 0.6;
-        }
-
-        @Override
-        public void rotate(LevelAccessor level, BlockPos pos, BlockState state, PoseStack ms) {
-            super.rotate(level, pos, state, ms);
         }
 
         @Override

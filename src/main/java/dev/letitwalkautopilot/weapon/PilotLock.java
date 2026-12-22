@@ -143,22 +143,19 @@ public final class PilotLock {
         }
         Vec3 dir = pilot.getViewVector(1f);   // already turned with the seat (like the main sight's)
         Vec3 end = eye.add(dir.scale(REACH));
-        Set<UUID> own = new HashSet<>();
-        SubLevel body = Sable.HELPER.getContaining(level, core.getBlockPos());
-        for (SubLevel p : WariumCompat.parts(level, WariumCompat.root(level, body))) {
-            own.add(p.getUniqueId());
-        }
+        Set<UUID> own = new HashSet<>(WariumCompat.wholeWalker(level, core));
         SightRay.Hit block = SightRay.hit(level, eye, end, pilot, own, SubLevel::logicalPose);
         double reach = block == null ? REACH : block.world().distanceTo(eye);
         Vec3 stop = eye.add(dir.scale(reach));
         EntityHitResult entityHit = ProjectileUtil.getEntityHitResult(level, pilot, eye, stop,
                 new AABB(eye, stop).inflate(1.0), e -> e.isAlive() && e.isPickable() && !e.isSpectator()
-                        && e != pilot && !pilot.isPassengerOfSameVehicle(e), 0.3f);
+                        && e != pilot && !pilot.isPassengerOfSameVehicle(e) && !onWalker(level, e, own), 0.3f);
         Lock lock = null;
         long now = level.getGameTime();
         if (entityHit != null) {
             lock = new Lock(level, entityHit.getEntity().getUUID(), null, Vec3.ZERO, pilot.getUUID(), now);
-        } else if (block != null && block.sub() != null) {
+        } else if (block != null && block.sub() != null && !own.contains(block.sub().getUniqueId())
+                && !WariumCompat.root(level, block.sub()).getUniqueId().equals(root)) {
             lock = new Lock(level, null, block.sub().getUniqueId(), block.local(), pilot.getUUID(), now);
         }
         if (lock == null) {
@@ -170,6 +167,18 @@ public final class PilotLock {
         lock.point = resolve(lock);
         LOCKS.put(root, lock);
         send(pilot, lock);
+    }
+
+    /** Whether an entity is on (or riding something on) one of the walker's own structures: never a target. */
+    private static boolean onWalker(ServerLevel level, Entity e, Set<UUID> own) {
+        Entity base = e.getRootVehicle();
+        for (Entity x : new Entity[]{e, base}) {
+            SubLevel in = Sable.HELPER.getContaining(level, x.position());
+            if (in != null && own.contains(in.getUniqueId())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

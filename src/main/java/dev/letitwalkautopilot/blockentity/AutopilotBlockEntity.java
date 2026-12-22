@@ -1,6 +1,7 @@
 package dev.letitwalkautopilot.blockentity;
 
 import dev.letitwalkautopilot.LetItWalkAutopilot;
+import dev.letitwalkautopilot.weapon.WalkerGuns;
 import dev.letitwalkautopilot.block.AutopilotBlocks;
 import dev.letitwalkautopilot.config.AutopilotConfig;
 import dev.letitwalkautopilot.path.AStarPlanner;
@@ -155,6 +156,7 @@ public class AutopilotBlockEntity extends BlockEntity {
     private int wildSize;
     // Wild runtime
     private boolean chasing;             // a wild aggressive mech has spotted a player and is after them
+    private java.util.UUID chasedWalker; // ...or a walker (by root sub-level) that shot it
     private int gunTimer;
     private int gunLinkTimer;
     private boolean hadCore;             // the core was found at least once since loading
@@ -314,6 +316,8 @@ public class AutopilotBlockEntity extends BlockEntity {
             if (behavior == BEHAVIOR_AGGRESSIVE && !onTrip) {
                 updateChase(level, mech);
             }
+        } else if (!onTrip) {
+            checkIncomingFire(level, sub, mech);   // an owned walker shot by another fights back (if Aggressive)
         }
         Vec3 target;
         if (onTrip) {
@@ -323,6 +327,11 @@ public class AutopilotBlockEntity extends BlockEntity {
             fleeTicks--;
             Vec3 away = Steering.horizontal(new Vec3(mech.x - fleeFrom.x, 0, mech.z - fleeFrom.z));
             target = mech.add(away.scale(FLEE_DISTANCE));
+        } else if (!wild && behavior == BEHAVIOR_AGGRESSIVE
+                && (mode == MODE_FOLLOW || mode == MODE_WANDER) && WalkerGuns.inFight(level, sub)) {
+            // In a fight: walk after the foe while it is out of reach, otherwise stand and shoot.
+            target = WalkerGuns.pursuit(level, sub);
+            wanderPoint = null;
         } else {
             target = resolveTarget(level, mech, forward, sub);
         }
@@ -860,16 +869,71 @@ public class AutopilotBlockEntity extends BlockEntity {
         }
         wild = false;
         chasing = false;
+        chasedWalker = null;
         followed = null;
-        Vec3 at = Steering.worldCenter(level, worldPosition);
-        MechWorldData.get(level.getServer()).defeat(wildId, level.dimension().location().toString(), at.x, at.z);
+        announceDefeat(level, wildId, Steering.worldCenter(level, worldPosition));
+        setChanged();
+    }
+
+    /** Records a wild mech's defeat in the world's progress and tells players close by. */
+    private static void announceDefeat(ServerLevel level, long id, Vec3 at) {
+        MechWorldData.get(level.getServer()).defeat(id, level.dimension().location().toString(), at.x, at.z);
         for (ServerPlayer p : level.players()) {
             if (Math.hypot(p.getX() - at.x, p.getZ() - at.z) <= SAFE_MESSAGE_RANGE) {
                 p.displayClientMessage(net.minecraft.network.chat.Component.literal(
                         "Mech defeated: this area is safe from mech ambushes"), true);
             }
         }
-        setChanged();
+    }
+
+    /** Wild autopilots loaded on the server, so a removed one can be told apart from one Sable just moved. */
+    private static final java.util.Set<AutopilotBlockEntity> LOADED_WILD =
+            java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+
+    private record PendingDefeat(ServerLevel level, long id, Vec3 at, long due) {
+    }
+
+    private static final java.util.List<PendingDefeat> PENDING_DEFEATS = new java.util.ArrayList<>();
+
+    /**
+     * An autopilot block of a wild mech went away. Sable moves blocks to a new sub-level when a structure splits in
+     * pieces (the autopilot comes back there with the same wild id), so only count a defeat if it has not come back
+     * a moment later.
+     */
+    private static void defeatLater(ServerLevel level, long id, Vec3 at) {
+        PENDING_DEFEATS.add(new PendingDefeat(level, id, at, level.getGameTime() + 20));
+    }
+
+    /** Called every server tick. */
+    public static void tickPendingDefeats() {
+        if (PENDING_DEFEATS.isEmpty()) {
+            return;
+        }
+        for (java.util.Iterator<PendingDefeat> it = PENDING_DEFEATS.iterator(); it.hasNext(); ) {
+            PendingDefeat d = it.next();
+            if (d.level().getGameTime() < d.due()) {
+                continue;
+            }
+            it.remove();
+            boolean moved = false;
+            for (AutopilotBlockEntity be : LOADED_WILD) {
+                if (be.level == d.level() && !be.isRemoved() && be.wild && be.wildId == d.id()) {
+                    moved = true;
+                    break;
+                }
+            }
+            if (!moved) {
+                announceDefeat(d.level(), d.id(), d.at());
+            }
+        }
+    }
+
+    @Override
+    public void onLoad() {
+        super.onLoad();
+        if (level != null && !level.isClientSide) {
+            LOADED_WILD.add(this);
+        }
     }
 
     /**
@@ -877,6 +941,19 @@ public class AutopilotBlockEntity extends BlockEntity {
      * the mech gives up; that counts as the player fleeing, which lowers world progress (smaller mechs spawn).
      */
     private void updateChase(ServerLevel level, Vec3 mech) {
+        if (chasing && chasedWalker != null) {
+            Vec3 them = WalkerGuns.walkerCentre(level, chasedWalker);
+            if (them == null) {
+                chasing = false;   // destroyed or unloaded: not a flight
+                chasedWalker = null;
+            } else if (Math.hypot(them.x - mech.x, them.z - mech.z) > chaseLeash) {
+                chasing = false;
+                chasedWalker = null;
+                chaseLeash = AGGRO_LEASH;
+                MechWorldData.get(level.getServer()).fled();
+            }
+            return;
+        }
         ServerPlayer target = followed == null ? null
                 : level.getPlayerByUUID(followed) instanceof ServerPlayer sp ? sp : null;
         if (chasing) {
@@ -905,6 +982,7 @@ public class AutopilotBlockEntity extends BlockEntity {
         }
         if (best != null) {
             chasing = true;
+            chasedWalker = null;
             followed = best.getUUID();
             route = null;
         }
@@ -926,8 +1004,11 @@ public class AutopilotBlockEntity extends BlockEntity {
                 AutopilotBlockEntity::isCannonShell)) {
             Vec3 from = shell.position();
             Vec3 to = from.add(shell.getDeltaMovement());
+            if (shell.tickCount <= 3 && body.contains(from)) {
+                continue;   // just fired from inside this walker: one of its own
+            }
             if (body.contains(from) || body.clip(from, to).isPresent()) {
-                onShot(level, mech, shell);
+                onShot(level, mech, shell, sub);
                 shotCooldown = 20;
                 return;
             }
@@ -935,10 +1016,47 @@ public class AutopilotBlockEntity extends BlockEntity {
     }
 
     private static boolean isCannonShell(Entity e) {
-        return e.getClass().getName().startsWith("rbasamoyai.createbigcannons.");
+        String name = e.getClass().getName();
+        if (name.startsWith("rbasamoyai.createbigcannons.")) {
+            return true;
+        }
+        // WariumCE bullets, shells, rockets and missiles (not its muzzle flashes, smoke and other effects).
+        return name.startsWith("com.wariumce.entity.") && !WARIUM_EFFECT.matcher(name).find();
     }
 
-    private void onShot(ServerLevel level, Vec3 mech, Projectile shell) {
+    private static final java.util.regex.Pattern WARIUM_EFFECT = java.util.regex.Pattern.compile(
+            "MuzzleFlash|ClientEffect|Bypass|Exhaust|(?<!HV)Particle|Debris|Ember|Detector|Marker|ThermalRad|Cloud|Splash|Smoke|Flare|Chaff|Beam");
+
+    private void onShot(ServerLevel level, Vec3 mech, Projectile shell, SubLevel sub) {
+        java.util.UUID attacker = WalkerGuns.shooter(level, shell, sub);
+        if (!wild) {
+            if (attacker != null && behavior == BEHAVIOR_AGGRESSIVE) {
+                WalkerGuns.provoke(level, sub, attacker);
+            }
+            return;
+        }
+        if (attacker != null) {
+            Vec3 them = WalkerGuns.walkerCentre(level, attacker);
+            if (behavior == BEHAVIOR_AGGRESSIVE) {
+                // Shot by a walker: go after that walker and fight it.
+                WalkerGuns.provoke(level, sub, attacker);
+                chasing = true;
+                chasedWalker = attacker;
+                followed = null;
+                chaseLeash = Math.max(AGGRO_LEASH,
+                        them == null ? 0 : Math.hypot(them.x - mech.x, them.z - mech.z) + 32);
+                route = null;
+                return;
+            }
+            if (them != null) {
+                fleeFrom = them;
+                fleeTicks = FLEE_TICKS;
+                wanderPoint = null;
+                pauseTicks = 0;
+                route = null;
+                return;
+            }
+        }
         ServerPlayer shooter = shell.getOwner() instanceof ServerPlayer sp ? sp : null;
         if (shooter == null) {
             // Cannons fired by contraptions often have no owner: blame the nearest player.
@@ -949,6 +1067,7 @@ public class AutopilotBlockEntity extends BlockEntity {
         if (behavior == BEHAVIOR_AGGRESSIVE) {
             if (shooter != null && !shooter.isCreative() && !shooter.isSpectator()) {
                 chasing = true;
+                chasedWalker = null;
                 followed = shooter.getUUID();
                 // Shot from far away: chase from there, and only count a flight once they get well beyond it.
                 chaseLeash = Math.max(AGGRO_LEASH,
@@ -1006,6 +1125,10 @@ public class AutopilotBlockEntity extends BlockEntity {
     private Vec3 resolveTarget(ServerLevel level, Vec3 mech, Vec3 forward, SubLevel sub) {
         switch (activeMode()) {
             case MODE_FOLLOW: {
+                if (wild && chasedWalker != null) {
+                    // Chasing the walker that shot it: close in until its guns reach, then stand and shoot.
+                    return WalkerGuns.pursuit(level, sub);
+                }
                 ServerPlayer player = followed == null ? null
                         : level.getPlayerByUUID(followed) instanceof ServerPlayer sp ? sp : null;
                 if (wild) {
@@ -1193,12 +1316,14 @@ public class AutopilotBlockEntity extends BlockEntity {
             // Only a real break counts as a defeat (the block is gone), not the chunk unloading.
             if (wild && serverLevel.isLoaded(worldPosition)
                     && !serverLevel.getBlockState(worldPosition).is(getBlockState().getBlock())) {
-                defeat(serverLevel);
+                wild = false;
+                defeatLater(serverLevel, wildId, Steering.worldCenter(serverLevel, worldPosition));
             }
             plan = null;
             tripStage = TRIP_NONE;
             releaseForceLoad(serverLevel);
         }
+        LOADED_WILD.remove(this);
         super.setRemoved();
     }
 

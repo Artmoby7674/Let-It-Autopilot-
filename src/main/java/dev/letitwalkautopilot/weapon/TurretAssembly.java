@@ -81,6 +81,9 @@ public final class TurretAssembly {
         if (!(structure instanceof ServerSubLevel)) {
             return;
         }
+        if (TurretFold.recentlyFolded(level)) {
+            return;   // a walker is being taken apart: its folded swivels must not split off again (retried later)
+        }
         Direction up = state.getValue(GunSwivelBlock.FACING);
         Set<BlockPos> turret = gather(level, structure, pos, up);
         if (turret == null || turret.isEmpty()) {

@@ -5,6 +5,7 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "BuiltLegAssemblerMixin",
+    "LegJointBlockAxisMixin",
     "LegGlueMixin",
     "WalkerBrainMixin",
     "WalkerGlueMixin",
@@ -33,6 +34,7 @@
     "CameraCycleMixin",
     "CreativeScreenAccessor",
     "ItemPickerMenuAccessor",
-    "CreativeTabSectionMixin"
+    "CreativeTabSectionMixin",
+    "LegJointRendererAxisMixin"
   ]
 }

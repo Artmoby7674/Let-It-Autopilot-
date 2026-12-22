@@ -112,6 +112,18 @@ public final class MechSpawner {
 
             These numbers can be changed in `config/letitwalk_autopilot-common.toml`, under `[spawn]`.
 
+            ## Spawning one on demand
+
+            Operators can spawn a wild mech right away, to test fights:
+
+            ```
+            /autopilot spawn <schematic> [<x y z>] [<behavior>]
+            ```
+
+            The schematic is the file name without `.nbt` (tab completes). Without a position the mech lands in front
+            of you. A behavior replaces the one in the file name. Size class, light, biome and spacing rules do not
+            apply, and the mech counts as a normal wild mech.
+
             ## Defeating a mech
 
             A wild mech counts as defeated when its autopilot is broken, its Walker Core is wrecked or disassembled, or
@@ -162,6 +174,7 @@ public final class MechSpawner {
 
     @SubscribeEvent
     public void onServerTick(ServerTickEvent.Post event) {
+        AutopilotBlockEntity.tickPendingDefeats();
         if (cooldown > 0) {
             cooldown--;
             return;
@@ -176,8 +189,8 @@ public final class MechSpawner {
         if (level != null) {
             try {
                 attempt(server, level, next.chunk());
-            } catch (IOException e) {
-                LetItWalkAutopilot.LOGGER.warn("Could not read a mech schematic", e);
+            } catch (IOException | RuntimeException e) {
+                LetItWalkAutopilot.LOGGER.warn("Could not spawn a mech", e);
             }
         }
     }
@@ -226,6 +239,18 @@ public final class MechSpawner {
         }
 
         CompoundTag tag = NbtIo.readCompressed(choice.file(), NbtAccounter.unlimitedHeap());
+        if (isBlueprint(tag)) {
+            if (!MechBlueprints.available()) {
+                return;
+            }
+            Vec3i size = MechBlueprints.size(tag);
+            BlockPos origin = new BlockPos(x - size.getX() / 2, y, z - size.getZ() / 2);
+            if (!hasGapAround(level, origin, size)) {
+                return;
+            }
+            MechBlueprints.spawn(level, tag, x + 0.5, y, z + 0.5, choice.profile(), world);
+            return;
+        }
         StructureTemplate template = new StructureTemplate();
         template.load(level.holderLookup(Registries.BLOCK), tag);
         Vec3i size = template.getSize();
@@ -236,6 +261,11 @@ public final class MechSpawner {
         }
 
         spawnSublevel(level, template, origin, size, choice.profile(), world);
+    }
+
+    /** A Sable Photomancy blueprint (an assembled walker saved with its parts) rather than a Create schematic. */
+    static boolean isBlueprint(CompoundTag tag) {
+        return tag.contains("sub_levels") && !tag.contains("blocks");
     }
 
     /**
@@ -284,11 +314,7 @@ public final class MechSpawner {
             }
         }
         if (autopilot != null && accessor.getBlockEntity(autopilot) instanceof AutopilotBlockEntity be) {
-            be.applyConfig(AutopilotBlockEntity.MODE_WANDER, profile.behavior());
-            long id = level.random.nextLong();
-            be.markWild(id, profile.sizeClass());
-            world.seen(id, level.dimension().location().toString(), origin.getX() + size.getX() / 2.0,
-                    origin.getZ() + size.getZ() / 2.0, profile.sizeClass(), level.getGameTime());
+            makeWild(level, be, profile, world, origin.getX() + size.getX() / 2.0, origin.getZ() + size.getZ() / 2.0);
         }
         if (core != null) {
             WalkerAssembler.assemble(level, plot.getCenterBlock().offset(core));
@@ -386,6 +412,92 @@ public final class MechSpawner {
             }
         }
         return options.get(options.size() - 1);
+    }
+
+    /** Sets an autopilot up as a wild mech's and counts the mech as living in the world. */
+    static void makeWild(ServerLevel level, AutopilotBlockEntity be, MechProfile profile, MechWorldData world,
+                         double x, double z) {
+        be.applyConfig(AutopilotBlockEntity.MODE_WANDER, profile.behavior());
+        long id = level.random.nextLong();
+        be.markWild(id, profile.sizeClass());
+        world.seen(id, level.dimension().location().toString(), x, z, profile.sizeClass(), level.getGameTime());
+    }
+
+    /** The names (without .nbt) of the schematics in the folder whose names follow the naming rules. */
+    public static List<String> schematicNames() {
+        List<String> out = new ArrayList<>();
+        for (Path file : listSchematics()) {
+            String name = file.getFileName().toString();
+            if (MechProfile.parse(name).isPresent()) {
+                out.add(name.substring(0, name.length() - 4));
+            }
+        }
+        out.sort(null);
+        return out;
+    }
+
+    /**
+     * Spawns a wild mech from a named schematic right away, skipping the natural spawn's chance, size class, light,
+     * biome and spacing checks (for /autopilot spawn). With no position it lands on the ground a little in front of
+     * {@code from}, looking along {@code yaw}. {@code behavior} below 0 keeps the one in the file name. Returns an
+     * error to show, or null once spawned.
+     */
+    @org.jetbrains.annotations.Nullable
+    public static String spawnNamed(ServerLevel level, String name, @org.jetbrains.annotations.Nullable BlockPos at,
+                                    Vec3 from, float yaw, int behavior) throws IOException {
+        Path file = null;
+        for (Path f : listSchematics()) {
+            String n = f.getFileName().toString();
+            if (n.equalsIgnoreCase(name) || n.equalsIgnoreCase(name + ".nbt")) {
+                file = f;
+            }
+        }
+        if (file == null) {
+            return "No schematic named " + name + " in config/letitwalk_autopilot/schematics";
+        }
+        Optional<MechProfile> parsed = MechProfile.parse(file.getFileName().toString());
+        if (parsed.isEmpty()) {
+            return file.getFileName() + " does not follow the naming rules (see config/letitwalk_autopilot/guide.md)";
+        }
+        MechProfile profile = parsed.get();
+        if (behavior >= 0) {
+            profile = new MechProfile(profile.fileName(), behavior, profile.hover(), profile.body(), profile.sizeClass());
+        }
+        CompoundTag tag = NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap());
+        boolean blueprint = isBlueprint(tag);
+        if (blueprint && !MechBlueprints.available()) {
+            return file.getFileName() + " is a Sable Photomancy blueprint, but Sable Photomancy is not installed";
+        }
+        StructureTemplate template = null;
+        Vec3i size;
+        if (blueprint) {
+            size = MechBlueprints.size(tag);
+        } else {
+            template = new StructureTemplate();
+            template.load(level.holderLookup(Registries.BLOCK), tag);
+            size = template.getSize();
+        }
+        if (size.getX() <= 0 || size.getY() <= 0 || size.getZ() <= 0) {
+            return file.getFileName() + " is empty";
+        }
+        BlockPos centre;
+        if (at != null) {
+            centre = at;
+        } else {
+            // In front of the player, far enough that the mech does not land on them.
+            double ahead = Math.max(size.getX(), size.getZ()) / 2.0 + 6;
+            double rad = Math.toRadians(yaw);
+            int x = (int) Math.floor(from.x - Math.sin(rad) * ahead);
+            int z = (int) Math.floor(from.z + Math.cos(rad) * ahead);
+            centre = new BlockPos(x, level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z) + 2, z);
+        }
+        if (blueprint) {
+            return MechBlueprints.spawn(level, tag, centre.getX() + 0.5, centre.getY(), centre.getZ() + 0.5, profile,
+                    MechWorldData.get(level.getServer()));
+        }
+        BlockPos origin = new BlockPos(centre.getX() - size.getX() / 2, centre.getY(), centre.getZ() - size.getZ() / 2);
+        spawnSublevel(level, template, origin, size, profile, MechWorldData.get(level.getServer()));
+        return null;
     }
 
     private static List<Path> listSchematics() {

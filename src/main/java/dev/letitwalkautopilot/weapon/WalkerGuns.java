@@ -103,6 +103,23 @@ public final class WalkerGuns {
     private static final Map<UUID, Scan> GUNS = new HashMap<>();
     /** Wild aggressive mechs seen lately, by their root structure. */
     private static final Map<UUID, Wild> WILD = new HashMap<>();
+
+    /** A walker (by root sub-level) another one is fighting, and when that was last confirmed. */
+    private record Foe(UUID walker, long time) {
+    }
+
+    /** Per walker: the walker that last shot it. It fights back, wherever that one is (within PURSUE_RANGE). */
+    private static final Map<UUID, Foe> PROVOKED = new HashMap<>();
+    /** Per owned walker: the walker it is fighting, so it keeps after it when it gets out of gun range. */
+    private static final Map<UUID, Foe> ENGAGED = new HashMap<>();
+    /** How long a hit keeps a walker after its attacker, in ticks (renewed by every hit). */
+    private static final int PROVOKE_TTL = 20 * 60;
+    /** How long an owned walker keeps after a foe it no longer sees as a target. */
+    private static final int ENGAGE_TTL = 20 * 30;
+    /** A fight is dropped once the two walkers are this far apart. */
+    private static final double PURSUE_RANGE = 256;
+    /** A pursuing walker walks until it is this share of its longest gun's range from its foe. */
+    private static final double PURSUE_STOP = 0.75;
     /** Each walker's current target point, by its root structure (read by the gun swivels). */
     private static final Map<UUID, Aim> TARGETS = new HashMap<>();
     private static final Map<BlockPos, Long> PULSED = new HashMap<>();
@@ -150,7 +167,13 @@ public final class WalkerGuns {
             TARGETS.remove(root.getUniqueId());
             return;
         }
-        Target target = wild ? targetForWild(level, centre, size) : targetForOwned(level, root, centre, size);
+        Target target = provokedTarget(level, root, centre, size, now);
+        if (target == null) {
+            target = wild ? targetForWild(level, centre, size) : targetForOwned(level, root, centre, size, now);
+        }
+        if (!wild && target != null && target.walker() != null) {
+            ENGAGED.put(root.getUniqueId(), new Foe(target.walker(), now));
+        }
         if (target == null) {
             TARGETS.remove(root.getUniqueId());
             return;
@@ -227,8 +250,148 @@ public final class WalkerGuns {
         return entityTarget(best, centre);
     }
 
+    /** The walker that shot this one, while the hit is fresh and it is still around and within reach. */
     @Nullable
-    private static Target targetForOwned(ServerLevel level, SubLevel root, Vec3 centre, double size) {
+    private static Target provokedTarget(ServerLevel level, SubLevel root, Vec3 centre, double size, long now) {
+        Foe foe = PROVOKED.get(root.getUniqueId());
+        if (foe == null) {
+            return null;
+        }
+        SubLevel them = foe.walker().equals(root.getUniqueId()) ? null : walker(level, foe.walker());
+        if (now - foe.time() > PROVOKE_TTL || them == null || centre(them).distanceTo(centre) > PURSUE_RANGE) {
+            PROVOKED.remove(root.getUniqueId());
+            return null;
+        }
+        return walkerTarget(centre(them), Math.max(2.0, Steering.size(them)), size, foe.walker());
+    }
+
+    /** A loaded sub-level by id, or null. */
+    @Nullable
+    private static SubLevel walker(ServerLevel level, UUID id) {
+        dev.ryanhcode.sable.api.sublevel.SubLevelContainer container =
+                dev.ryanhcode.sable.api.sublevel.SubLevelContainer.getContainer(level);
+        SubLevel sub = container == null ? null : container.getSubLevel(id);
+        return sub == null || sub.isRemoved() ? null : sub;
+    }
+
+    /** The middle of a walker by its root sub-level id, or null if it is gone. */
+    @Nullable
+    public static Vec3 walkerCentre(ServerLevel level, UUID root) {
+        SubLevel sub = walker(level, root);
+        return sub == null ? null : centre(sub);
+    }
+
+    /** The walker {@code any} belongs to was shot by the walker {@code attacker}: it fights back. */
+    public static void provoke(ServerLevel level, SubLevel any, UUID attacker) {
+        UUID root = WariumCompat.root(level, any).getUniqueId();
+        if (!root.equals(attacker)) {
+            PROVOKED.put(root, new Foe(attacker, level.getGameTime()));
+        }
+    }
+
+    /**
+     * The walker (by root sub-level) that fired a shell: the first walker or ship found looking back along the
+     * shell's path, other than the one it hit. Warium and Create Big Cannons shells fired by blocks have no owner,
+     * so this is how the shooter is found. Null if none.
+     */
+    @Nullable
+    public static UUID shooter(ServerLevel level, Entity shell, SubLevel hit) {
+        Vec3 velocity = shell.getDeltaMovement();
+        if (velocity.lengthSqr() < 1.0e-6) {
+            return null;
+        }
+        dev.ryanhcode.sable.api.sublevel.SubLevelContainer container =
+                dev.ryanhcode.sable.api.sublevel.SubLevelContainer.getContainer(level);
+        if (container == null) {
+            return null;
+        }
+        UUID victim = WariumCompat.root(level, hit).getUniqueId();
+        // The hit walker's own legs and turrets are never the shooter.
+        Set<UUID> victimParts = new java.util.HashSet<>();
+        net.minecraft.core.BlockPos victimCore = dev.letitwalk.walker.WalkerTracker.coreOf(
+                WariumCompat.root(level, hit));
+        if (victimCore != null && level.getBlockEntity(victimCore) instanceof WalkerCoreBlockEntity vc) {
+            victimParts.addAll(WariumCompat.wholeWalker(level, vc));
+        }
+        Vec3 from = shell.position();
+        Vec3 back = from.subtract(velocity.normalize().scale(PURSUE_RANGE));
+        UUID best = null;
+        double bestDist = Double.MAX_VALUE;
+        for (SubLevel sub : List.copyOf(container.getAllSubLevels())) {
+            if (sub.isRemoved()) {
+                continue;
+            }
+            var bb = sub.boundingBox();
+            // Shells drop as they fly, so the line back is only roughly where they came from: allow some slack.
+            AABB box = new AABB(bb.minX(), bb.minY(), bb.minZ(), bb.maxX(), bb.maxY(), bb.maxZ()).inflate(4);
+            Optional<Vec3> at = box.contains(from) ? Optional.of(from) : box.clip(from, back);
+            if (at.isEmpty()) {
+                continue;
+            }
+            SubLevel rootSub = WariumCompat.root(level, sub);
+            UUID root = rootSub.getUniqueId();
+            if (victimParts.contains(sub.getUniqueId()) || dev.letitwalk.walker.WalkerTracker.coreOf(rootSub) == null) {
+                continue;   // one of the hit walker's own parts, or not a walker body (a leg segment, debris...)
+            }
+            double d = at.get().distanceTo(from);
+            if (!root.equals(victim) && d < bestDist) {
+                bestDist = d;
+                best = root;
+            }
+        }
+        return best;
+    }
+
+    /**
+     * Where a walker in a fight should walk: towards its foe (the walker that shot it, or for an owned walker the
+     * one it is engaged with) while that is farther than its guns reach well. Null when it has no foe, or is close
+     * enough to stand and shoot.
+     */
+    @Nullable
+    public static Vec3 pursuit(ServerLevel level, SubLevel any) {
+        SubLevel root = WariumCompat.root(level, any);
+        long now = level.getGameTime();
+        Foe foe = PROVOKED.get(root.getUniqueId());
+        if (foe == null || now - foe.time() > PROVOKE_TTL) {
+            foe = ENGAGED.get(root.getUniqueId());
+            if (foe != null && now - foe.time() > ENGAGE_TTL) {
+                ENGAGED.remove(root.getUniqueId());
+                foe = null;
+            }
+        }
+        if (foe == null) {
+            return null;
+        }
+        Vec3 them = walkerCentre(level, foe.walker());
+        Vec3 us = centre(root);
+        if (them == null || them.distanceTo(us) > PURSUE_RANGE) {
+            return null;
+        }
+        double reach = 0;
+        for (SubLevel part : WariumCompat.parts(level, root)) {
+            for (Gun gun : guns(level, part)) {
+                reach = Math.max(reach, RANGE[gun.tier()]);
+            }
+        }
+        if (reach <= 0) {
+            reach = RANGE[TIER_SMALL];
+        }
+        double flat = Math.hypot(them.x - us.x, them.z - us.z);
+        return flat > reach * PURSUE_STOP ? them : null;
+    }
+
+    /** Whether a walker has a foe it is fighting right now (so a wandering one stands its ground). */
+    public static boolean inFight(ServerLevel level, SubLevel any) {
+        UUID root = WariumCompat.root(level, any).getUniqueId();
+        long now = level.getGameTime();
+        Foe p = PROVOKED.get(root);
+        Foe e = ENGAGED.get(root);
+        return p != null && now - p.time() <= PROVOKE_TTL && walker(level, p.walker()) != null
+                || e != null && now - e.time() <= ENGAGE_TTL && walker(level, e.walker()) != null;
+    }
+
+    @Nullable
+    private static Target targetForOwned(ServerLevel level, SubLevel root, Vec3 centre, double size, long now) {
         Wild bestWild = null;
         double bestDist = RANGE[TIER_LARGE] * RANGE[TIER_LARGE];
         for (Iterator<Wild> it = WILD.values().iterator(); it.hasNext(); ) {
@@ -248,6 +411,14 @@ public final class WalkerGuns {
         }
         if (bestWild != null) {
             return walkerTarget(bestWild.centre(), bestWild.size(), size, bestWild.root());
+        }
+        // The wild mech it was fighting got out of range: keep after it while it is still a wild aggressive mech.
+        Foe foe = ENGAGED.get(root.getUniqueId());
+        if (foe != null && now - foe.time() <= ENGAGE_TTL && WILD.containsKey(foe.walker())) {
+            SubLevel them = walker(level, foe.walker());
+            if (them != null && centre(them).distanceTo(centre) <= PURSUE_RANGE) {
+                return walkerTarget(centre(them), Math.max(2.0, Steering.size(them)), size, foe.walker());
+            }
         }
         double r = RANGE[TIER_SMALL];
         Mob bestMob = null;

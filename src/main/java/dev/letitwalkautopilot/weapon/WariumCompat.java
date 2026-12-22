@@ -3,6 +3,7 @@ package dev.letitwalkautopilot.weapon;
 import com.mojang.authlib.GameProfile;
 import dev.letitwalkautopilot.config.AutopilotConfig;
 import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.companion.math.BoundingBox3ic;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.core.BlockPos;
@@ -148,21 +149,58 @@ public final class WariumCompat {
         return sub;
     }
 
+    /**
+     * Every structure of the walker whose Walker Core is {@code core}: its body, every leg segment, and every turret on
+     * those (and on those turrets). Sights and locks see through all of these.
+     */
+    public static Set<UUID> wholeWalker(ServerLevel level, dev.letitwalk.content.WalkerCoreBlockEntity core) {
+        Set<UUID> out = new HashSet<>();
+        SubLevel body = Sable.HELPER.getContaining(level, core.getBlockPos());
+        if (body == null) {
+            return out;
+        }
+        List<SubLevel> bodies = new ArrayList<>();
+        bodies.add(root(level, body));
+        bodies.add(body);
+        SubLevelContainer container = SubLevelContainer.getContainer(level);
+        if (container != null) {
+            for (dev.letitwalk.walker.LegRuntime leg : core.legs) {
+                if (leg == null || leg.built == null) {
+                    continue;
+                }
+                for (UUID id : leg.built.segments) {
+                    SubLevel seg = container.getSubLevel(id);
+                    if (seg != null) {
+                        bodies.add(seg);
+                    }
+                }
+            }
+        }
+        for (SubLevel b : bodies) {
+            if (out.add(b.getUniqueId()) || b == bodies.get(0)) {
+                for (SubLevel p : parts(level, b)) {
+                    out.add(p.getUniqueId());
+                }
+            }
+        }
+        return out;
+    }
+
     /** A structure and every turret on it, and on those turrets. */
     static List<SubLevel> parts(ServerLevel level, SubLevel root) {
+        SubLevelContainer container = SubLevelContainer.getContainer(level);
         List<SubLevel> parts = new ArrayList<>();
         Set<UUID> seen = new HashSet<>();
         parts.add(root);
         seen.add(root.getUniqueId());
         for (int i = 0; i < parts.size(); i++) {
             SubLevel part = parts.get(i);
-            for (GunSwivelBlockEntity swivel : GunSwivelBlockEntity.LOADED) {
-                if (swivel.getLevel() != level || swivel.turret() == null || seen.contains(swivel.turret())
-                        || Sable.HELPER.getContaining(level, swivel.getBlockPos()) != part) {
+            for (GunSwivelBlockEntity swivel : swivelsOn(level, part)) {
+                if (swivel.turret() == null || seen.contains(swivel.turret())) {
                     continue;
                 }
-                SubLevel turret = Sable.HELPER.getContaining(level, turretBlock(level, swivel));
-                if (turret != null && turret.getUniqueId().equals(swivel.turret()) && seen.add(turret.getUniqueId())) {
+                SubLevel turret = container == null ? null : container.getSubLevel(swivel.turret());
+                if (turret != null && !turret.isRemoved() && seen.add(turret.getUniqueId())) {
                     parts.add(turret);
                 }
             }
@@ -170,9 +208,18 @@ public final class WariumCompat {
         return parts;
     }
 
-    private static BlockPos turretBlock(ServerLevel level, GunSwivelBlockEntity swivel) {
-        BlockPos head = swivel.head();
-        return head != null ? head : swivel.getBlockPos();
+    /** Gun swivels on a sub-level (plot scan, with LOADED as fallback). */
+    private static List<GunSwivelBlockEntity> swivelsOn(ServerLevel level, SubLevel part) {
+        List<GunSwivelBlockEntity> out = dev.letitwalkautopilot.util.PlotScan.all(part, GunSwivelBlockEntity.class);
+        for (GunSwivelBlockEntity swivel : GunSwivelBlockEntity.LOADED) {
+            if (swivel.getLevel() == level && !swivel.isRemoved() && !out.contains(swivel)) {
+                SubLevel on = Sable.HELPER.getContaining(level, swivel.getBlockPos());
+                if (on != null && on.getUniqueId().equals(part.getUniqueId())) {
+                    out.add(swivel);
+                }
+            }
+        }
+        return out;
     }
 
     /** The Warium guns in a sub-level's plot; the plot is only searched every few seconds. */

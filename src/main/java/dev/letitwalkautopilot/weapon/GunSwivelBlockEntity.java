@@ -185,6 +185,7 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
     void linkTo(ServerSubLevel turretPart, BlockPos headPos) {
         this.turret = turretPart.getUniqueId();
         this.head = headPos;
+        this.foldOffset = getBlockPos().subtract(headPos);   // where the turret goes back to, as built
         this.angle = 0;
         this.joint = null;
         removeStop();
@@ -376,10 +377,20 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
         release();
         turret = null;
         head = null;
+        foldOffset = null;
         angle = 0;
         lostTicks = 0;
         retryCooldown = 100;
         setChanged();
+    }
+
+    /** Turret plot to base plot, recorded when the turret was split off (null for older saves). */
+    @Nullable
+    private BlockPos foldOffset;
+
+    @Nullable
+    BlockPos foldOffset() {
+        return foldOffset;
     }
 
     @Nullable
@@ -426,6 +437,9 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
         if (head != null) {
             tag.put("Head", NbtUtils.writeBlockPos(head));
         }
+        if (foldOffset != null) {
+            tag.put("FoldOffset", NbtUtils.writeBlockPos(foldOffset));
+        }
         tag.putDouble("Angle", angle);
         if (!clientPacket) {
             SwivelCopy.schematic(tag, dev.ryanhcode.sable.api.schematic.SubLevelSchematicSerializationContext.Type.SAVE);
@@ -440,6 +454,7 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
         }
         turret = tag.hasUUID("Turret") ? tag.getUUID("Turret") : null;
         head = NbtUtils.readBlockPos(tag, "Head").orElse(null);
+        foldOffset = NbtUtils.readBlockPos(tag, "FoldOffset").orElse(null);
         angle = tag.getDouble("Angle");
     }
 }

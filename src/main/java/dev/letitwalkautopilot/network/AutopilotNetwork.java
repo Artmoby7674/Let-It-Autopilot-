@@ -30,7 +30,7 @@ public final class AutopilotNetwork {
     }
 
     public static void register(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar("2");   // bump whenever a payload is added or changes shape
+        PayloadRegistrar registrar = event.registrar("3");   // bump whenever a payload is added or changes shape
         registrar.playToServer(SetConfigPayload.TYPE, SetConfigPayload.CODEC, AutopilotNetwork::handleSetConfig);
         registrar.playToServer(SavePlanPayload.TYPE, SavePlanPayload.CODEC, AutopilotNetwork::handleSavePlan);
         registrar.playToClient(GunSightPayload.TYPE, GunSightPayload.CODEC,
@@ -72,7 +72,7 @@ public final class AutopilotNetwork {
     public record GunSightPayload(java.util.UUID body, int freedom, net.minecraft.world.phys.Vec3 axis,
                                   net.minecraft.world.phys.Vec3 forward, java.util.List<GunRay> guns,
                                   java.util.List<dev.letitwalkautopilot.util.SightMath.Arc> arcs,
-                                  boolean weaponsControl)
+                                  boolean weaponsControl, java.util.List<java.util.UUID> own)
             implements CustomPacketPayload {
         public static final Type<GunSightPayload> TYPE =
                 new Type<>(ResourceLocation.fromNamespaceAndPath(MODID, "gun_sight"));
@@ -80,6 +80,8 @@ public final class AutopilotNetwork {
         private static final StreamCodec<ByteBuf, java.util.List<GunRay>> RAYS = GunRay.CODEC.apply(ByteBufCodecs.list(64));
         private static final StreamCodec<ByteBuf, java.util.List<dev.letitwalkautopilot.util.SightMath.Arc>> ARCS =
                 ARC.apply(ByteBufCodecs.list(16));
+        private static final StreamCodec<ByteBuf, java.util.List<java.util.UUID>> OWN =
+                net.minecraft.core.UUIDUtil.STREAM_CODEC.apply(ByteBufCodecs.list(256));
 
         // Seven fields: one more than StreamCodec.composite takes, so written out by hand.
         public static final StreamCodec<ByteBuf, GunSightPayload> CODEC = StreamCodec.of(
@@ -91,10 +93,11 @@ public final class AutopilotNetwork {
                     RAYS.encode(buf, p.guns());
                     ARCS.encode(buf, p.arcs());
                     ByteBufCodecs.BOOL.encode(buf, p.weaponsControl());
+                    OWN.encode(buf, p.own());
                 },
                 buf -> new GunSightPayload(net.minecraft.core.UUIDUtil.STREAM_CODEC.decode(buf),
                         ByteBufCodecs.VAR_INT.decode(buf), VEC3.decode(buf), VEC3.decode(buf), RAYS.decode(buf),
-                        ARCS.decode(buf), ByteBufCodecs.BOOL.decode(buf)));
+                        ARCS.decode(buf), ByteBufCodecs.BOOL.decode(buf), OWN.decode(buf)));
 
         @Override
         public Type<? extends CustomPacketPayload> type() {

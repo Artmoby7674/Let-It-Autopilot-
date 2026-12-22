@@ -177,6 +177,7 @@ public final class AimCrosshair {
         Set<UUID> own = new HashSet<>();
         if (sight != null) {
             own.add(sight.body());
+            own.addAll(sight.own());   // legs and turrets too
             for (AutopilotNetwork.GunRay ray : sight.guns()) {
                 own.add(ray.part());
             }

@@ -308,7 +308,8 @@ final class TurretAim {
             }
         }
         return new AutopilotNetwork.GunSightPayload(frame.body(), frame.freedom(), frame.axis(), frame.forward(), rays,
-                frame.arcs(), PilotLock.weaponsControl(level, core));
+                frame.arcs(), PilotLock.weaponsControl(level, core),
+                WariumCompat.wholeWalker(level, core).stream().limit(256).toList());
     }
 
     /** The walker this structure belongs to, or null. */

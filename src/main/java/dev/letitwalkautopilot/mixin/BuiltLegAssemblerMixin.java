@@ -1,8 +1,15 @@
 package dev.letitwalkautopilot.mixin;
 
 import dev.letitwalkautopilot.config.AutopilotConfig;
+import dev.letitwalkautopilot.util.HingePlan;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.neoforged.neoforge.common.ModConfigSpec;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Coerce;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.spongepowered.asm.mixin.injection.Constant;
 import org.spongepowered.asm.mixin.injection.ModifyConstant;
 
@@ -29,6 +36,13 @@ public abstract class BuiltLegAssemblerMixin {
     @ModifyConstant(method = "gatherAll", constant = @Constant(intValue = 512))
     private static int letitwalkAutopilot$rescanLimit(int limit) {
         return letitwalkAutopilot$get(AutopilotConfig.MAX_LEG_SEGMENT_BLOCKS, limit);
+    }
+
+    /** Floor and ceiling hinges bend around the axis they were placed with (see HingePlan). */
+    @Inject(method = "analyse", at = @At("RETURN"))
+    private static void letitwalkAutopilot$hingeAxes(@Coerce Object view, BlockPos corePos, Direction facing,
+                                                    CallbackInfoReturnable<Object> cir) {
+        HingePlan.apply(view, facing, cir.getReturnValue());
     }
 
     /** The configured value, or Let it Walk's own if the config is not loaded yet. */

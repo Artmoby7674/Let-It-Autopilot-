@@ -1,35 +1,31 @@
 package dev.letitwalkautopilot.weapon;
 
 import dev.letitwalkautopilot.LetItWalkAutopilot;
-import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
-import dev.ryanhcode.sable.sublevel.SubLevel;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.projectile.Projectile;
-import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
-import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 /**
- * How Create Big Cannons shells fly, learned from real shots: a cannon's muzzle speed depends on its powder and
- * barrel, and its shells' drag and gravity on the shell and on CBC's settings, none of which can be read off the
- * blocks simply. So each shell leaving a known cannon (one the sights have found on a walker or turret) is watched
- * for its first ticks: its speed, how much of it it keeps a tick (drag) and how fast it falls (gravity). The sights
- * then show that cannon's landing dot and lead circle, and turrets allow for the drop, from the next shot on.
+ * How Create Big Cannons shells fly, for the sights and turrets: only the AIO Shell's, whose built-in charge gives it
+ * a fixed muzzle speed. Other CBC ammo depends on how much powder was stacked behind it, so it gets no prediction. A
+ * cannon counts as firing AIO Shells while one is loaded in it, and, while it is empty, if its last shot was one.
  */
 @EventBusSubscriber(modid = LetItWalkAutopilot.MODID)
 public final class CannonBallistics {
     private static final String CBC = "createbigcannons";
+    private static final ResourceLocation AIO = ResourceLocation.fromNamespaceAndPath(LetItWalkAutopilot.MODID, "aio_shell");
     /** A shell this close (blocks) to a cannon's muzzle when it appears came out of that cannon. */
     private static final double MUZZLE_REACH = 6;
 
@@ -37,72 +33,49 @@ public final class CannonBallistics {
     public record Shot(float speed, float drag, float gravity) {
     }
 
-    /** A shell being watched: its cannon's part, and its speed last tick (null before the first). */
-    private static final class Watch {
-        final Entity shell;
-        final UUID part;
-        final float speed;
-        @Nullable
-        Vec3 last;
-        int ticks;
-
-        Watch(Entity shell, UUID part, float speed) {
-            this.shell = shell;
-            this.part = part;
-            this.speed = speed;
-        }
-    }
-
-    private static final Map<UUID, Shot> SHOTS = new HashMap<>();
-    private static final List<Watch> WATCHING = new ArrayList<>();
+    /** Whether each cannon's last shot was an AIO Shell. */
+    private static final Map<UUID, Boolean> LAST_AIO = new HashMap<>();
 
     private CannonBallistics() {
     }
 
-    /** What the cannon on this part fires, once a shot from it was seen; null before. */
+    /** What the cannon on this part (made of these blocks) fires, if it is AIO Shells; null otherwise. */
     @Nullable
-    static Shot of(UUID part) {
-        return SHOTS.get(part);
+    static Shot of(ServerLevel level, UUID part, List<BlockPos> cannon) {
+        if (!net.neoforged.fml.ModList.get().isLoaded(CBC)) {
+            return null;
+        }
+        boolean aio = switch (dev.letitwalkautopilot.compat.cbc.CannonAmmo.in(level, cannon)) {
+            case AIO -> true;
+            case OTHER -> false;
+            case NONE -> Boolean.TRUE.equals(LAST_AIO.get(part));
+        };
+        return aio ? AioShot.SHOT : null;
+    }
+
+    /** Kept apart so CBC's classes are only touched when it is installed. */
+    private static final class AioShot {
+        static final Shot SHOT = new Shot(dev.letitwalkautopilot.compat.cbc.AioShell.SPEED,
+                dev.letitwalkautopilot.compat.cbc.AioShell.DRAG, dev.letitwalkautopilot.compat.cbc.AioShell.GRAVITY);
     }
 
     @SubscribeEvent
     public static void onJoin(EntityJoinLevelEvent event) {
         Entity e = event.getEntity();
-        if (!(event.getLevel() instanceof ServerLevel level) || !(e instanceof Projectile)
-                || !CBC.equals(BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getNamespace())
-                || WATCHING.size() > 64) {
+        if (!(event.getLevel() instanceof ServerLevel level) || !(e instanceof Projectile)) {
+            return;
+        }
+        ResourceLocation id = BuiltInRegistries.ENTITY_TYPE.getKey(e.getType());
+        boolean aio = AIO.equals(id);
+        if (!aio && !CBC.equals(id.getNamespace())) {
             return;
         }
         UUID part = TurretAim.cannonNear(level, e.position(), MUZZLE_REACH);
         if (part != null) {
-            WATCHING.add(new Watch(e, part, (float) e.getDeltaMovement().length()));
-        }
-    }
-
-    @SubscribeEvent
-    public static void onServerTick(ServerTickEvent.Post event) {
-        if (WATCHING.isEmpty()) {
-            return;
-        }
-        for (java.util.Iterator<Watch> it = WATCHING.iterator(); it.hasNext(); ) {
-            Watch w = it.next();
-            if (w.shell.isRemoved() || ++w.ticks > 6) {
-                it.remove();
-                continue;
+            if (LAST_AIO.size() > 4096) {
+                LAST_AIO.clear();
             }
-            Vec3 now = w.shell.getDeltaMovement();
-            if (w.last != null && w.last.lengthSqr() > 1.0e-4) {
-                // One tick of flight: now = last * drag + (0, -gravity, 0).
-                double flatLast = Math.hypot(w.last.x, w.last.z);
-                double drag = flatLast > 1.0e-3 ? Math.hypot(now.x, now.z) / flatLast : now.length() / w.last.length();
-                drag = Math.max(0.8, Math.min(1.0, drag));
-                double gravity = Math.max(0, Math.min(0.5, w.last.y * drag - now.y));
-                float speed = w.speed > 0.05f ? w.speed : (float) w.last.length();
-                SHOTS.put(w.part, new Shot(speed, (float) drag, (float) gravity));
-                it.remove();
-                continue;
-            }
-            w.last = now;
+            LAST_AIO.put(part, aio);
         }
     }
 }

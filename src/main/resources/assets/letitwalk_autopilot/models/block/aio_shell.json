@@ -6,8 +6,8 @@
   32
  ],
  "textures": {
-  "1": "letitwalk_autopilot:block/walker_round",
-  "particle": "letitwalk_autopilot:block/walker_round"
+  "1": "letitwalk_autopilot:block/aio_shell",
+  "particle": "letitwalk_autopilot:block/aio_shell"
  },
  "elements": [
   {

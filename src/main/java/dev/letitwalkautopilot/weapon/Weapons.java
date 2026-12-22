@@ -30,13 +30,6 @@ public final class Weapons {
             AutopilotBlocks.BLOCK_ENTITIES.register("gun_swivel", () -> BlockEntityType.Builder.of(
                     GunSwivelBlockEntity::new, GUN_SWIVEL.get()).build(null));
 
-    public static final DeferredBlock<WalkerRoundBlock> WALKER_ROUND = AutopilotBlocks.BLOCKS.register("walker_round",
-            () -> new WalkerRoundBlock(BlockBehaviour.Properties.of().mapColor(MapColor.METAL).strength(1.5f)
-                    .sound(SoundType.METAL).noOcclusion()));
-
-    public static final DeferredItem<BlockItem> WALKER_ROUND_ITEM = AutopilotBlocks.ITEMS.register("walker_round",
-            () -> new BlockItem(WALKER_ROUND.get(), new Item.Properties().stacksTo(16)));
-
     /** Everything an ammo container takes and turrets fire. */
     public static final TagKey<Item> WALKER_AMMO =
             TagKey.create(Registries.ITEM, ResourceLocation.fromNamespaceAndPath("letitwalk_autopilot", "walker_ammo"));

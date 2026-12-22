@@ -1,7 +1,10 @@
 {
   "replace": false,
   "values": [
-    "letitwalk_autopilot:walker_round",
+    {
+      "id": "letitwalk_autopilot:aio_shell",
+      "required": false
+    },
     {
       "id": "wariumce:machine_gun_box",
       "required": false

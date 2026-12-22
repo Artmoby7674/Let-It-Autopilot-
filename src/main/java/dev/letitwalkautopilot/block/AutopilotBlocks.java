@@ -63,7 +63,9 @@ public final class AutopilotBlocks {
             event.accept(PLAYER_ID);
             event.accept(dev.letitwalkautopilot.ant.CourierAnts.ITEM);
             event.accept(dev.letitwalkautopilot.weapon.Weapons.GUN_SWIVEL_ITEM);
-            event.accept(dev.letitwalkautopilot.weapon.Weapons.WALKER_ROUND_ITEM);
+            if (net.neoforged.fml.ModList.get().isLoaded("createbigcannons")) {
+                event.accept(dev.letitwalkautopilot.compat.cbc.AioShell.ITEM);
+            }
             event.accept(dev.letitwalkautopilot.weapon.Weapons.AMMO_CONTAINER_ITEM);
         }
     }

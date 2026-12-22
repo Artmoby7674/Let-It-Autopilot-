@@ -103,6 +103,46 @@ public final class AimCrosshair {
         return artilleryLanding;
     }
 
+    /** What the Artillery landing readout shows. */
+    public enum Prediction {
+        /** The cannon is turning or moving: no prediction until it settles. */
+        MOVING,
+        /** Settled, waiting on far terrain (Distant Horizons) to know where the shell comes down. */
+        CALCULATING,
+        /** Settled and worked out: {@link #artilleryLanding()}. */
+        LANDED
+    }
+
+    private static Prediction prediction = Prediction.MOVING;
+    /** The cannon must hold still this many ticks before its landing is worked out. */
+    private static final int SETTLE_TICKS = 6;
+    /** Still means turning less than this a tick (radians, about 0.1 degree) and moving less than this (blocks). */
+    private static final double STILL_TURN = Math.toRadians(0.1);
+    private static final double STILL_MOVE = 0.1;
+    @Nullable
+    private static Vec3 lastBarrel;
+    @Nullable
+    private static Vec3 lastMuzzle;
+    private static int stillTicks;
+
+    public static Prediction prediction() {
+        return prediction;
+    }
+
+    /** Whether {@link #artilleryLanding()} is only the flat-ground estimate (landing at the cannon's height). */
+    public static boolean artilleryEstimated() {
+        return artilleryEstimated;
+    }
+
+    private static boolean artilleryEstimated;
+    /**
+     * Where the last far flight came back down to its cannon's height past the loaded chunks, or null: the landing
+     * when nothing better is known. Shells this fast come down steeply, so ground 100 blocks lower only adds about
+     * 10 blocks of range.
+     */
+    @Nullable
+    private static Vec3 farEstimate;
+
     /** Where each gun's shell lands, in the world (worked out each tick). */
     private static final List<Landing> landings = new ArrayList<>();
     /** The landing spots on screen, from -1 to 1 on both axes (y up). */
@@ -181,7 +221,9 @@ public final class AimCrosshair {
             return;   // keep last tick's landings, aim point, ghost and lead
         }
         landings.clear();
+        Vec3 keptLanding = artilleryLanding;
         artilleryLanding = null;
+        boolean artilleryDone = false;
         farRays = FAR_RAYS_PER_TICK;
         ghost = null;
         leadEntity = null;
@@ -210,10 +252,56 @@ public final class AimCrosshair {
                 Vec3 from = pose.transformPosition(ray.origin());
                 boolean bright = sight.remote() || ray.kind().equals(selected);
                 boolean artillery = ray.type() == dev.letitwalkautopilot.weapon.GunType.ARTILLERY.ordinal();
-                Vec3 landed = fly(mc, player, gun, from, pose.transformNormal(ray.dir()).normalize(), ray.speed(),
-                        ray.drag(), ray.gravity(), own, bright || artillery);
-                if (artillery && artilleryLanding == null && ray.speed() > 0) {
-                    artilleryLanding = landed;
+                Vec3 barrelDir = pose.transformNormal(ray.dir()).normalize();
+                if (artillery && !artilleryDone && ray.speed() > 0) {
+                    artilleryDone = true;
+                    // Worked out only once the cannon holds still (every other tick: these ticks are two apart).
+                    boolean still = lastBarrel != null && lastMuzzle != null
+                            && Math.acos(Math.min(1, lastBarrel.dot(barrelDir))) < STILL_TURN * 2
+                            && lastMuzzle.distanceTo(from) < STILL_MOVE * 2;
+                    lastBarrel = barrelDir;
+                    lastMuzzle = from;
+                    stillTicks = still ? stillTicks + 2 : 0;
+                    if (stillTicks < SETTLE_TICKS) {
+                        prediction = Prediction.MOVING;
+                        fly(mc, player, gun, from, barrelDir, ray.speed(), ray.drag(), ray.gravity(), own, bright);
+                    } else {
+                        int unknownBefore = DistantHorizonsCompat.unknown;
+                        Vec3 landed = flyFar(mc, player, gun, from, barrelDir, ray.speed(), ray.drag(), ray.gravity(),
+                                own);
+                        boolean waiting = DistantHorizonsCompat.unknown != unknownBefore;
+                        if (landed != null) {
+                            artilleryLanding = landed;
+                            artilleryEstimated = false;
+                            prediction = Prediction.LANDED;
+                        } else if (waiting) {
+                            // Still waiting on far terrain: keep a landing already found while settled.
+                            artilleryLanding = prediction == Prediction.LANDED ? keptLanding : null;
+                            if (artilleryLanding == null) {
+                                prediction = Prediction.CALCULATING;
+                            }
+                        } else if (farEstimate != null) {
+                            // No far terrain to go by (no Distant Horizons, or nothing there yet): flat ground.
+                            artilleryLanding = farEstimate;
+                            artilleryEstimated = true;
+                            prediction = Prediction.LANDED;
+                        } else {
+                            // Every shell lands somewhere: keep working on it (far terrain may still be loading).
+                            prediction = Prediction.CALCULATING;
+                            long now = System.currentTimeMillis();
+                            if (now - farStatusLogged > 10_000) {
+                                farStatusLogged = now;
+                                LetItWalkAutopilot.LOGGER.info("Artillery landing not found: shell {}; Distant Horizons "
+                                                + "{} ({} far answers so far, {} hit terrain); shell speed {}, drag {}, "
+                                                + "gravity {}", farStatus, DistantHorizonsCompat.present() ? "on" : "off",
+                                        DistantHorizonsCompat.answered, DistantHorizonsCompat.hits, ray.speed(),
+                                        ray.drag(), ray.gravity());
+                            }
+                        }
+                    }
+                } else {
+                    fly(mc, player, gun, from, barrelDir, ray.speed(), ray.drag(), ray.gravity(), own,
+                            bright || artillery);
                 }
                 // The lead circle is for Anti-Air guns: they shoot ahead of what they track.
                 if (bright && ray.speed() > 0 && ray.type() == dev.letitwalkautopilot.weapon.GunType.ANTI_AIR.ordinal()) {
@@ -225,6 +313,11 @@ public final class AimCrosshair {
             }
         }
 
+        if (!artilleryDone) {
+            prediction = Prediction.MOVING;
+            stillTicks = 0;
+            lastBarrel = null;
+        }
         Camera camera = mc.gameRenderer.getMainCamera();
         if (!camera.isInitialized()) {
             return;
@@ -389,6 +482,97 @@ public final class AimCrosshair {
             }
         }
         return null;
+    }
+
+    /** What the last Artillery flight did, for the status line in the log when it finds no landing. */
+    private static String farStatus = "";
+    private static long farStatusLogged;
+
+    /** Ticks of flight per far-terrain chord of an Artillery shell. */
+    private static final int CHORD_TICKS = 8;
+    /** How far a chord may start from the one last answered and still use its answer, in blocks. */
+    private static final double CHORD_SLACK = 24;
+
+    /**
+     * Follows an Artillery shell to where it lands, as {@link #fly} does, but past the loaded chunks it asks Distant
+     * Horizons about the flight in chords of a few ticks each (only where the shell is low enough to meet terrain), so
+     * a shot several kilometres long needs few far rays, and their answers keep while the aim moves a little.
+     */
+    @Nullable
+    private static Vec3 flyFar(Minecraft mc, LocalPlayer player, int gun, Vec3 from, Vec3 dir, float speed, float drag,
+                               float gravity, Set<UUID> own) {
+        Vec3 pos = from;
+        Vec3 vel = dir.scale(speed);
+        farEstimate = null;
+        int minY = mc.level.getMinBuildHeight() - 16;
+        int maxY = mc.level.getMaxBuildHeight();
+        boolean far = DistantHorizonsCompat.present();
+        Vec3 chord = null;
+        int chordTicks = 0;
+        int chords = 0;
+        for (int tick = 0; tick < MAX_TICKS; tick++) {
+            Vec3 next = pos.add(vel);
+            Vec3 hit = SightRay.clip(mc.level, pos, next, player, own, SubLevel::logicalPose);
+            if (hit != null) {
+                landings.add(new Landing(hit, true));
+                return hit;
+            }
+            boolean unloaded = !realChunk(mc, pos) || !realChunk(mc, next);
+            boolean low = Math.min(pos.y, next.y) < maxY;
+            if (unloaded && farEstimate == null && pos.y >= from.y && next.y < from.y) {
+                farEstimate = pos.lerp(next, (pos.y - from.y) / (pos.y - next.y));
+            }
+            if (far && unloaded && low) {
+                if (chord == null) {
+                    chord = pos;
+                    chordTicks = 0;
+                }
+                chordTicks++;
+            }
+            boolean last = next.y < minY || tick == MAX_TICKS - 1;
+            if (chord != null && (chordTicks >= CHORD_TICKS || !(far && unloaded && low) || last)) {
+                Vec3 end = far && unloaded && low ? next : pos;
+                Vec3 span = end.subtract(chord);
+                double length = span.length();
+                if (length > 1.0e-3) {
+                    Vec3 dh = DistantHorizonsCompat.raycast("art" + gun + ":" + chords, chord, span.scale(1 / length),
+                            length + 1, CHORD_SLACK);
+                    if (dh != null && !realChunk(mc, dh)) {
+                        landings.add(new Landing(dh, true));
+                        return dh;
+                    }
+                }
+                chords++;
+                chord = null;
+            }
+            pos = next;
+            vel = vel.scale(drag).add(0, -gravity, 0);
+            if (pos.y < minY) {
+                farStatus = "fell out of the world after " + tick + " ticks at " + Math.round(pos.x) + ", "
+                        + Math.round(pos.z) + " with " + chords + " far chords";
+                return null;
+            }
+        }
+        farStatus = "still flying after " + MAX_TICKS + " ticks at " + Math.round(pos.x) + ", " + Math.round(pos.y)
+                + ", " + Math.round(pos.z) + " with " + chords + " far chords";
+        return null;
+    }
+
+    /**
+     * Whether the client really has this spot's chunk, with its blocks. Level.hasChunkAt is not enough: past the view
+     * distance it can still answer yes (an empty stand-in chunk), and then far terrain is never asked for.
+     */
+    private static boolean realChunk(Minecraft mc, Vec3 spot) {
+        int cx = net.minecraft.util.Mth.floor(spot.x) >> 4;
+        int cz = net.minecraft.util.Mth.floor(spot.z) >> 4;
+        Vec3 eye = mc.gameRenderer.getMainCamera().getPosition();
+        int view = mc.options.getEffectiveRenderDistance() + 1;
+        if (Math.abs(cx - (net.minecraft.util.Mth.floor(eye.x) >> 4)) > view
+                || Math.abs(cz - (net.minecraft.util.Mth.floor(eye.z) >> 4)) > view) {
+            return false;
+        }
+        net.minecraft.world.level.chunk.LevelChunk chunk = mc.level.getChunkSource().getChunk(cx, cz, false);
+        return chunk != null && !(chunk instanceof net.minecraft.world.level.chunk.EmptyLevelChunk);
     }
 
     /** The aimer's own structures (body and turrets), which sights see through. */

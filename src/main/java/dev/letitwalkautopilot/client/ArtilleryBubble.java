@@ -79,6 +79,8 @@ public final class ArtilleryBubble {
     }
 
     private static final List<Line> lines = new ArrayList<>();
+    /** The old world-loading dots, while far terrain is being worked out (a step every quarter second). */
+    private static final String[] LOADING = {"O o o", "o O o", "o o O", "o O o"};
     private static final List<Label> labels = new ArrayList<>();
 
     private ArtilleryBubble() {
@@ -216,22 +218,32 @@ public final class ArtilleryBubble {
         segment(camera, projection, sph(c, bar, elevation, -out * MAJOR * s), sph(c, bar, elevation, out * 0.8 * s), 2f,
                 sightColor);
         double barrelElevation = elevationOf(barrel);
-        segment(camera, projection, sph(c, bar, barrelElevation, -out * MAJOR * s),
-                sph(c, bar, barrelElevation, out * 0.8 * s), 2f, barrelColor);
-        label(camera, projection, sph(c, bar, elevation, out * 1.0 * s),
+        // The barrel's elevation: an arrow pointing at the ruler from outside it (a line would cover the sight's).
+        label(camera, projection, sph(c, bar, barrelElevation, out * 0.3 * s), out < 0 ? ">" : "<", out, 0,
+                barrelColor);
+        label(camera, projection, sph(c, bar, elevation, out * 1.6 * s),
                 String.format(Locale.ROOT, "%+05.1f°", elevation), out, 0, 0xFFFFFFFF);
 
-        // Where the shell lands: its distance and its coordinates, under the bearing.
+        // Where the shell lands: its distance and its X and Z, under the bearing.
         Vec3 landing = AimCrosshair.artilleryLanding();
-        if (landing != null) {
-            double range = Math.sqrt((landing.x - muzzle.x) * (landing.x - muzzle.x)
-                    + (landing.z - muzzle.z) * (landing.z - muzzle.z));
-            label(camera, projection, cyl(c, bearing, ring - (MAJOR + 0.4) * s),
-                    String.format(Locale.ROOT, "%d m   X %d  Y %d  Z %d", Math.round(range), (int) Math.floor(landing.x),
-                            (int) Math.floor(landing.y), (int) Math.floor(landing.z)), 0, 2, TEXT_GRAY);
-        } else {
-            label(camera, projection, cyl(c, bearing, ring - (MAJOR + 0.4) * s), "out of reach", 0, 2, TEXT_GRAY);
+        String line;
+        switch (AimCrosshair.prediction()) {
+            case MOVING -> line = "- - -";
+            case CALCULATING -> line = LOADING[(int) (System.currentTimeMillis() / 250 % LOADING.length)];
+            case LANDED -> {
+                if (landing == null) {
+                    line = "- - -";
+                    break;
+                }
+                double range = Math.sqrt((landing.x - muzzle.x) * (landing.x - muzzle.x)
+                        + (landing.z - muzzle.z) * (landing.z - muzzle.z));
+                line = String.format(Locale.ROOT, "%s%d m   X %d  Z %d",
+                        AimCrosshair.artilleryEstimated() ? "~" : "", Math.round(range), (int) Math.floor(landing.x),
+                        (int) Math.floor(landing.z));
+            }
+            default -> line = "- - -";
         }
+        label(camera, projection, cyl(c, bearing, ring - (MAJOR + 0.4) * s), line, 0, 2, TEXT_GRAY);
     }
 
     /** A spot in the camera's clip space (w: its distance in front of the camera). */

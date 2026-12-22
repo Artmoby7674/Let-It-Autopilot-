@@ -22,6 +22,7 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 @EventBusSubscriber(modid = LetItWalkAutopilot.MODID, value = Dist.CLIENT)
 public final class UnlockedCam {
     private static boolean active;
+    private static boolean checked;
 
     private UnlockedCam() {
     }
@@ -37,8 +38,14 @@ public final class UnlockedCam {
         LocalPlayer player = mc.player;
         boolean now = player != null && mc.options.getCameraType() == CameraType.THIRD_PERSON_BACK
                 && AimCrosshair.aiming();
+        if (now) {
+            dev.letitwalkautopilot.compat.CameraTiltMods.suppress();   // other mods tilting the camera stand aside
+        }
         if (now == active) {
             return;
+        }
+        if (!now) {
+            dev.letitwalkautopilot.compat.CameraTiltMods.release();
         }
         // The player's look turns from the structure's frame to the world's (or back), so the view does not jump.
         SubLevel sub = player == null ? null : Sable.HELPER.getVehicleSubLevel(player);
@@ -51,5 +58,12 @@ public final class UnlockedCam {
             player.lookAt(EntityAnchorArgument.Anchor.FEET, player.position().add(turned));
         }
         active = now;
+        if (now && !checked) {
+            checked = true;
+            boolean rotates = dev.ryanhcode.sable.mixinhelpers.camera.camera_rotation.EntitySubLevelRotationHelper
+                    .shouldCameraRotate();
+            LetItWalkAutopilot.LOGGER.info("Aiming camera unlocked; Sable camera lock {}",
+                    rotates ? "STILL ON (mixin not applied)" : "off");
+        }
     }
 }

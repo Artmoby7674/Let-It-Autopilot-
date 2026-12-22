@@ -1,0 +1,22 @@
+{
+  "neoforge:conditions": [
+    { "type": "neoforge:mod_loaded", "modid": "createbigcannons" }
+  ],
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "pattern": [
+    "CAC",
+    "CBC",
+    "CBC"
+  ],
+  "key": {
+    "A": { "item": "createbigcannons:solid_shot" },
+    "B": {
+      "type": "neoforge:components",
+      "items": "createbigcannons:big_cartridge",
+      "components": { "createbigcannons:power": 4 }
+    },
+    "C": { "item": "let_it_walk:klaxium_nugget" }
+  },
+  "result": { "id": "letitwalk_autopilot:aio_shell", "count": 1 }
+}

@@ -55,6 +55,10 @@ dependencies {
     compileOnly files(fileTree(modpackMods).matching { include 'sable-photomancy-*.jar' }.files)
     // Open Parties and Claims (optional): walkers never fight walkers of the same party or allied parties.
     compileOnly files(fileTree(modpackMods).matching { include "open-parties-and-claims-*.jar" }.files)
+    // Aero Cam Sync and Aero Player Tilt (optional): kept from tilting the camera while it is unlocked for aiming.
+    compileOnly files(fileTree(modpackMods).matching { include 'aero_cam_sync-*.jar'; include 'aero_player_tilt-*.jar' }.files)
+    // Create Big Cannons (optional): the AIO Shell is one of its munitions.
+    compileOnly files(fileTree(modpackMods).matching { include 'createbigcannons-*.jar' }.files)
     // Distant Horizons (optional): sights reach its far terrain past the loaded chunks.
     compileOnly files(layout.buildDirectory.dir('dh-api')) { builtBy extractDhApi }
     // Nested libraries inside Create (Ponder, Flywheel, Registrate) and Sable.

@@ -20,6 +20,21 @@ public final class LetItWalkAutopilot {
 
     public LetItWalkAutopilot(IEventBus modBus, ModContainer container) {
         dev.letitwalkautopilot.weapon.Weapons.init();
+        if (net.neoforged.fml.ModList.get().isLoaded("createbigcannons")) {
+            dev.letitwalkautopilot.compat.cbc.AioShell.register(modBus);
+            if (net.neoforged.fml.loading.FMLEnvironment.dist.isClient()) {
+                modBus.addListener(dev.letitwalkautopilot.compat.cbc.AioShellClient::renderers);
+            }
+            // The AIO Shell was the Walker Round: old ones in worlds and inventories become AIO Shells.
+            modBus.addListener((net.neoforged.neoforge.registries.RegisterEvent e) -> {
+                if (e.getRegistryKey().equals(net.minecraft.core.registries.Registries.BLOCK)
+                        || e.getRegistryKey().equals(net.minecraft.core.registries.Registries.ITEM)) {
+                    e.getRegistry().addAlias(
+                            net.minecraft.resources.ResourceLocation.fromNamespaceAndPath(MODID, "walker_round"),
+                            net.minecraft.resources.ResourceLocation.fromNamespaceAndPath(MODID, "aio_shell"));
+                }
+            });
+        }
         AutopilotBlocks.register(modBus);
         dev.letitwalkautopilot.ant.CourierAnts.register(modBus);
         modBus.addListener(AutopilotNetwork::register);

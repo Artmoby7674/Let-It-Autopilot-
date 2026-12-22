@@ -52,7 +52,7 @@ final class TurretAim {
     private static final String CBC = "createbigcannons";
 
     /** A gun on a turret part: its centre, the way it fires and its muzzle end, in the part's own (plot) space. */
-    private record Gun(Vec3 at, Vec3 dir, Vec3 muzzle, boolean cbc) {
+    private record Gun(Vec3 at, Vec3 dir, Vec3 muzzle, boolean cbc, List<BlockPos> blocks) {
     }
 
     private record Scan(long time, @Nullable Gun gun) {
@@ -178,14 +178,14 @@ final class TurretAim {
                 double gravity;
                 if (!gun.cbc()) {
                     speed = wariumSpeed(level, BlockPos.containing(gun.at()));
-                    drag = Ballistics.DRAG;
+                    drag = Ballistics.WARIUM_DRAG;
                     gravity = Ballistics.GRAVITY;
-                } else if (CannonBallistics.of(p.getUniqueId()) instanceof CannonBallistics.Shot shot) {
+                } else if (CannonBallistics.of(level, p.getUniqueId(), gun.blocks()) instanceof CannonBallistics.Shot shot) {
                     speed = shot.speed();
                     drag = shot.drag();
                     gravity = shot.gravity();
                 } else {
-                    break;   // a cannon not yet measured: straight at it
+                    break;   // not firing AIO Shells: straight at it
                 }
                 if (type == GunType.ANTI_AIR && aim.lock() != null) {
                     target = lead(aim.lock(), aim.velocity(), muzzleW, speed, drag);
@@ -474,8 +474,8 @@ final class TurretAim {
         for (SubLevel part : parts) {
             Gun cannon = gun(level, part);
             if (cannon != null && cannon.cbc() && rays.size() < MAX_RAYS) {
-                // Speed, drag and gravity as measured from this cannon's last shots (unknown before the first).
-                CannonBallistics.Shot shot = CannonBallistics.of(part.getUniqueId());
+                // Speed, drag and gravity of the AIO Shell, when that is what it fires (unknown otherwise).
+                CannonBallistics.Shot shot = CannonBallistics.of(level, part.getUniqueId(), cannon.blocks());
                 rays.add(new AutopilotNetwork.GunRay(part.getUniqueId(), cannon.muzzle().add(cannon.dir().scale(0.75)),
                         cannon.dir(), shot == null ? 0f : shot.speed(), "cbc",
                         shot == null ? (float) Ballistics.DRAG : shot.drag(),
@@ -491,7 +491,7 @@ final class TurretAim {
                     rays.add(new AutopilotNetwork.GunRay(part.getUniqueId(), clearOf(level, pos, dir), dir,
                             wariumSpeed(level, pos),
                             BuiltInRegistries.BLOCK.getKey(level.getBlockState(pos).getBlock()).toString(),
-                            (float) Ballistics.DRAG, (float) Ballistics.GRAVITY,
+                            (float) Ballistics.WARIUM_DRAG, (float) Ballistics.GRAVITY,
                             GunSwivelBlockEntity.typeOf(part.getUniqueId()).ordinal()));
                 }
             }
@@ -725,7 +725,8 @@ final class TurretAim {
                     || state.is(WariumCompat.MISSILE) || dev.letitwalkautopilot.data.WeaponProfiles.of(state) != null)) {
                 Direction facing = facing(state);
                 if (facing != null) {
-                    warium[0] = new Gun(Vec3.atCenterOf(p), Vec3.atLowerCornerOf(facing.getNormal()), Vec3.atCenterOf(p), false);
+                    warium[0] = new Gun(Vec3.atCenterOf(p), Vec3.atLowerCornerOf(facing.getNormal()), Vec3.atCenterOf(p), false,
+                            List.of());
                 }
             }
         });
@@ -751,7 +752,7 @@ final class TurretAim {
                         muzzle = c;
                     }
                 }
-                return new Gun(from, along, muzzle, true);
+                return new Gun(from, along, muzzle, true, List.copyOf(cannon));
             }
         }
         return warium[0];

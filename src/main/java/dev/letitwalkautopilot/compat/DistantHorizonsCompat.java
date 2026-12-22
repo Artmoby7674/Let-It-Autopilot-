@@ -25,8 +25,9 @@ public final class DistantHorizonsCompat {
 
     /** A ray asked for. */
     private record Ray(Vec3 from, Vec3 dir, double length) {
-        boolean near(Ray o) {
-            return from.distanceToSqr(o.from) < 4.0 && dir.dot(o.dir) > 0.9995 && Math.abs(length - o.length) < 8;
+        boolean near(Ray o, double slack) {
+            return from.distanceToSqr(o.from) < slack * slack && dir.dot(o.dir) > (slack > 2 ? 0.995 : 0.9995)
+                    && Math.abs(length - o.length) < 4 * slack;
         }
     }
 
@@ -35,6 +36,7 @@ public final class DistantHorizonsCompat {
     }
 
     private static final class Slot {
+        volatile long wantedAt;
         volatile Ray wanted;
         volatile Answer answer;
         volatile boolean queued;
@@ -45,13 +47,24 @@ public final class DistantHorizonsCompat {
     /** A raycast still running after this long (ms) is taken as stuck: far-terrain sights are turned off. */
     private static final long STUCK_MS = 15_000;
     private static final int MAX_SLOTS = 4096;
-    private static final int MAX_QUEUED = 128;
+    private static final int MAX_QUEUED = 256;
 
     private static final Map<String, Slot> SLOTS = new ConcurrentHashMap<>();
+    /** Rays asked for with slack (long Artillery shots) go first: the readouts wait on them. */
+    private static final LinkedBlockingQueue<String> FIRST = new LinkedBlockingQueue<>();
     private static final LinkedBlockingQueue<String> QUEUE = new LinkedBlockingQueue<>();
+    /** Slots nobody asked about for this long (ms) are forgotten. */
+    private static final long FORGET_MS = 3000;
+    private static long sweptAt;
+    /** Answers worked out so far, and how many found far terrain (for the Artillery status line). */
+    public static volatile int answered;
+    public static volatile int hits;
+    /** Times a ray was asked for whose answer is not known yet (game thread only): tells "working on it" apart. */
+    public static int unknown;
     private static volatile long busySince;
     @Nullable
     private static Thread worker;
+    private static final Object WAKE = new Object();
 
     private DistantHorizonsCompat() {
     }
@@ -70,6 +83,15 @@ public final class DistantHorizonsCompat {
      */
     @Nullable
     public static Vec3 raycast(String key, Vec3 from, Vec3 dir, double length) {
+        return raycast(key, from, dir, length, 2);
+    }
+
+    /**
+     * As {@link #raycast(String, Vec3, Vec3, double)}, but the last answer still counts while the ray starts within
+     * {@code slack} blocks of the one it answered (for long shots, whose far rays move a lot as the aim moves).
+     */
+    @Nullable
+    public static Vec3 raycast(String key, Vec3 from, Vec3 dir, double length, double slack) {
         if (!present() || length < 1) {
             return null;
         }
@@ -80,19 +102,33 @@ public final class DistantHorizonsCompat {
                     + "are off for this session", STUCK_MS / 1000);
             return null;
         }
-        if (SLOTS.size() > MAX_SLOTS) {
-            SLOTS.clear();
+        long now = System.currentTimeMillis();
+        if (SLOTS.size() > MAX_SLOTS && now - sweptAt > 500) {
+            // Too many: forget the ones nobody has asked about lately (never all of them: answers take a while).
+            sweptAt = now;
+            SLOTS.values().removeIf(sl -> now - sl.wantedAt > FORGET_MS && !sl.queued);
+            if (SLOTS.size() > MAX_SLOTS * 2) {
+                SLOTS.values().removeIf(sl -> now - sl.wantedAt > 250 && !sl.queued);
+            }
         }
         Ray ray = new Ray(from, dir, length);
         Slot slot = SLOTS.computeIfAbsent(key, k -> new Slot());
         slot.wanted = ray;
+        slot.wantedAt = now;
         Answer answer = slot.answer;
-        boolean fits = answer != null && answer.ray().near(ray);
+        boolean fits = answer != null && answer.ray().near(ray, slack);
         boolean stale = !fits || System.currentTimeMillis() - answer.time() > REFRESH_MS;
-        if (stale && !slot.queued && QUEUE.size() < MAX_QUEUED) {
+        LinkedBlockingQueue<String> queue = slack > 2 ? FIRST : QUEUE;
+        if (stale && !slot.queued && queue.size() < MAX_QUEUED) {
             slot.queued = true;
-            QUEUE.offer(key);
+            queue.offer(key);
             startWorker();
+            synchronized (WAKE) {
+                WAKE.notifyAll();
+            }
+        }
+        if (!fits) {
+            unknown++;
         }
         return fits ? answer.hit() : null;
     }
@@ -109,11 +145,19 @@ public final class DistantHorizonsCompat {
 
     private static void work() {
         while (!broken) {
-            String key;
-            try {
-                key = QUEUE.take();
-            } catch (InterruptedException e) {
-                return;
+            String key = FIRST.poll();
+            if (key == null) {
+                key = QUEUE.poll();
+            }
+            if (key == null) {
+                try {
+                    synchronized (WAKE) {
+                        WAKE.wait(50);
+                    }
+                } catch (InterruptedException e) {
+                    return;
+                }
+                continue;
             }
             Slot slot = SLOTS.get(key);
             if (slot == null) {
@@ -124,6 +168,10 @@ public final class DistantHorizonsCompat {
                 busySince = System.currentTimeMillis();
                 Vec3 hit = DhRaycast.raycast(ray.from(), ray.dir(), ray.length());
                 slot.answer = new Answer(ray, hit, System.currentTimeMillis());
+                answered++;
+                if (hit != null) {
+                    hits++;
+                }
             } catch (Throwable t) {
                 broken = true;
                 LetItWalkAutopilot.LOGGER.warn("Distant Horizons raycast failed; far-terrain sights are off", t);

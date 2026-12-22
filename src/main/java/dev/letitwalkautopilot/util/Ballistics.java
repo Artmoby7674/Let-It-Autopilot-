@@ -9,6 +9,11 @@ import net.minecraft.world.phys.Vec3;
 public final class Ballistics {
     public static final double DRAG = 0.99;
     public static final double GRAVITY = 0.05;
+    /**
+     * WariumCE shells keep a little more of their speed than arrows: 99.1% a tick, measured in game (artillery and
+     * battle cannon shots from 10 to 55 degrees, within about 1% of the predicted range).
+     */
+    public static final double WARIUM_DRAG = 0.991;
     private static final int MAX_TICKS = 1200;
     private static final int TRIES = 6;
 

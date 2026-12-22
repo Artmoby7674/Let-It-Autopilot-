@@ -30,6 +30,7 @@ public final class LetItWalkAutopilot {
             }
         }));
         container.registerConfig(ModConfig.Type.COMMON, AutopilotConfig.SPEC);
+        container.registerConfig(ModConfig.Type.CLIENT, dev.letitwalkautopilot.config.AutopilotClientConfig.SPEC);
         NeoForge.EVENT_BUS.register(new MechSpawner());
         ForceLoad.init();
         NeoForge.EVENT_BUS.register(new dev.letitwalkautopilot.item.WalkerPlanEvents());

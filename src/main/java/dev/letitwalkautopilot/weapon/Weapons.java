@@ -23,7 +23,8 @@ public final class Weapons {
                     .sound(SoundType.NETHERITE_BLOCK).requiresCorrectToolForDrops().noOcclusion()));
 
     public static final DeferredItem<BlockItem> GUN_SWIVEL_ITEM =
-            AutopilotBlocks.ITEMS.registerSimpleBlockItem("gun_swivel", GUN_SWIVEL);
+            AutopilotBlocks.ITEMS.register("gun_swivel",
+                    () -> new GunSwivelItem(GUN_SWIVEL.get(), new Item.Properties()));
 
     public static final Supplier<BlockEntityType<GunSwivelBlockEntity>> GUN_SWIVEL_BE =
             AutopilotBlocks.BLOCK_ENTITIES.register("gun_swivel", () -> BlockEntityType.Builder.of(

@@ -131,16 +131,34 @@ public final class WariumCompat {
         }
     }
 
-    /** The sub-level a turret is mounted on, followed down to the one that isn't a turret. */
-    static SubLevel root(ServerLevel level, SubLevel sub) {
-        for (int depth = 0; depth < 16; depth++) {
-            SubLevel parent = null;
+    private static long basesTime = Long.MIN_VALUE;
+    @org.jetbrains.annotations.Nullable
+    private static ServerLevel basesLevel;
+    private static java.util.Map<UUID, BlockPos> bases = java.util.Map.of();
+
+    /** Each turret part's base swivel position, gathered once a tick (instead of a pass over every swivel per call). */
+    private static java.util.Map<UUID, BlockPos> turretBases(ServerLevel level) {
+        long now = level.getGameTime();
+        if (now != basesTime || level != basesLevel) {
+            java.util.Map<UUID, BlockPos> map = new java.util.HashMap<>();
             for (GunSwivelBlockEntity swivel : GunSwivelBlockEntity.LOADED) {
-                if (swivel.getLevel() == level && sub.getUniqueId().equals(swivel.turret())) {
-                    parent = Sable.HELPER.getContaining(level, swivel.getBlockPos());
-                    break;
+                if (swivel.getLevel() == level && swivel.turret() != null && !swivel.isRemoved()) {
+                    map.putIfAbsent(swivel.turret(), swivel.getBlockPos());
                 }
             }
+            bases = map;
+            basesTime = now;
+            basesLevel = level;
+        }
+        return bases;
+    }
+
+    /** The sub-level a turret is mounted on, followed down to the one that isn't a turret. */
+    static SubLevel root(ServerLevel level, SubLevel sub) {
+        java.util.Map<UUID, BlockPos> bases = turretBases(level);
+        for (int depth = 0; depth < 16; depth++) {
+            BlockPos base = bases.get(sub.getUniqueId());
+            SubLevel parent = base == null ? null : Sable.HELPER.getContaining(level, base);
             if (parent == null || parent == sub) {
                 return sub;
             }
@@ -188,6 +206,34 @@ public final class WariumCompat {
 
     /** A structure and every turret on it, and on those turrets. */
     static List<SubLevel> parts(ServerLevel level, SubLevel root) {
+        // Asked for many times a tick (every swivel, gun and sight): worked out again every few ticks.
+        long now = level.getGameTime();
+        PartsScan cached = PARTS.get(root.getUniqueId());
+        if (cached != null && now >= cached.time() && now - cached.time() < PARTS_TTL) {
+            List<SubLevel> live = new ArrayList<>(cached.parts().size());
+            for (SubLevel p : cached.parts()) {
+                if (!p.isRemoved()) {
+                    live.add(p);
+                }
+            }
+            return live;
+        }
+        List<SubLevel> found = findParts(level, root);
+        if (PARTS.size() > 512) {
+            PARTS.clear();
+        }
+        PARTS.put(root.getUniqueId(), new PartsScan(now, List.copyOf(found)));
+        return found;
+    }
+
+    private record PartsScan(long time, List<SubLevel> parts) {
+    }
+
+    private static final java.util.Map<UUID, PartsScan> PARTS = new java.util.HashMap<>();
+    /** How long (ticks) a structure's list of turret parts is kept: a new turret shows up within this. */
+    private static final long PARTS_TTL = 10;
+
+    private static List<SubLevel> findParts(ServerLevel level, SubLevel root) {
         SubLevelContainer container = SubLevelContainer.getContainer(level);
         List<SubLevel> parts = new ArrayList<>();
         Set<UUID> seen = new HashSet<>();

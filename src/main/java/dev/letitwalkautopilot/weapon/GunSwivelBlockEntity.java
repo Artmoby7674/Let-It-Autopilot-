@@ -76,7 +76,23 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
     private int lostTicks;
 
     private SwivelLimit firstLimit;
+    /** The controller this swivel follows (see {@link SwivelControl}), in its dimension; null when not bound. */
+    @Nullable
+    private BlockPos controller;
+    @Nullable
+    private String controllerDim;
+    /** The turret's front as built, for aiming a turret that carries no gun; set from the placer's look. */
+    @Nullable
+    private Direction forward;
+    /** Who placed it: with Open Parties and Claims, only they and their party or allies steer it from a controller. */
+    @Nullable
+    private UUID owner;
+    /** Taken apart by hand: stays whole even on a structure until it is right-clicked again. */
+    private boolean held;
+    /** Standing on the world rather than on a structure: what the joint is made against. */
+    private static final dev.ryanhcode.sable.companion.math.Pose3d WORLD = new dev.ryanhcode.sable.companion.math.Pose3d();
     private SwivelLimit secondLimit;
+    private GunTypeSetting gunType;
 
     public GunSwivelBlockEntity(BlockPos pos, BlockState state) {
         super(Weapons.GUN_SWIVEL_BE.get(), pos, state);
@@ -88,16 +104,39 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
         secondLimit = new SwivelLimit(this, false);
         behaviours.add(firstLimit);
         behaviours.add(secondLimit);
+        gunType = new GunTypeSetting(this);
+        behaviours.add(gunType);
+    }
+
+    /** What the gun on this swivel's turret is for (see {@link GunType}). */
+    public GunType gunType() {
+        return gunType == null ? GunType.DEFAULT : gunType.gunType();
+    }
+
+    /**
+     * The gun type of a gun on the structure {@code part}: set on the swivel that turns {@code part} (the one the gun
+     * itself sits on); Default when no loaded swivel turns it.
+     */
+    static GunType typeOf(java.util.UUID part) {
+        for (GunSwivelBlockEntity s : LOADED) {
+            if (part.equals(s.turret) && !s.isRemoved()) {
+                return s.gunType();
+            }
+        }
+        return GunType.DEFAULT;
     }
 
     /** The two limits' values in degrees (first: Left / Up, second: Right / Down). */
     int[] limits() {
-        return new int[]{firstLimit.getValue(), secondLimit.getValue()};
+        return new int[]{firstLimit.getValue(), secondLimit.getValue(), gunType.getValue()};
     }
 
     void setLimits(int[] limits) {
         firstLimit.setValue(limits[0]);
         secondLimit.setValue(limits[1]);
+        if (limits.length > 2) {
+            gunType.setValue(limits[2]);
+        }
     }
 
     /**
@@ -164,6 +203,58 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
         return turret;
     }
 
+    @Nullable
+    BlockPos controller() {
+        return controller;
+    }
+
+    @Nullable
+    String controllerDim() {
+        return controllerDim;
+    }
+
+    boolean held() {
+        return held;
+    }
+
+    void setHeld(boolean held) {
+        this.held = held;
+        setChanged();
+    }
+
+    /** Takes the controller binding and front from the block entity this swivel was before it split. */
+    void copyBinding(GunSwivelBlockEntity from) {
+        this.controller = from.controller;
+        this.controllerDim = from.controllerDim;
+        this.forward = from.forward;
+        this.owner = from.owner;
+        setChanged();
+    }
+
+    @Nullable
+    UUID owner() {
+        return owner;
+    }
+
+    void setOwner(UUID owner) {
+        this.owner = owner;
+        setChanged();
+    }
+
+    void setForward(Direction forward) {
+        this.forward = forward;
+        setChanged();
+    }
+
+    /** The turret's front: as set when placed, else a side square to the axis (horizontal where it can be). */
+    Direction forwardOrDefault() {
+        if (forward != null) {
+            return forward;
+        }
+        Direction facing = getBlockState().getValue(GunSwivelBlock.FACING);
+        return facing.getAxis() == Direction.Axis.Y ? Direction.NORTH : facing.getClockWise();
+    }
+
     void serverTick() {
         tick();
         if (!(level instanceof ServerLevel server)) {
@@ -178,7 +269,7 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
     }
 
     private void tickWhole(ServerLevel server) {
-        if (Sable.HELPER.getContaining(server, worldPosition) == null) {
+        if (held || Sable.HELPER.getContaining(server, worldPosition) == null) {
             onStructureTicks = 0;
             return;
         }
@@ -211,7 +302,8 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
         ServerSubLevelContainer container = SubLevelContainer.getContainer(server);
         SubLevel parent = Sable.HELPER.getContaining(server, worldPosition);
         SubLevel part = turret == null || container == null ? null : container.getSubLevel(turret);
-        if (container == null || !(parent instanceof ServerSubLevel parentSub)
+        // On a structure, or (assembled by hand) on the world itself, with no parent part.
+        if (container == null || parent != null && !(parent instanceof ServerSubLevel)
                 || !(part instanceof ServerSubLevel partSub) || partSub.isRemoved()) {
             joint = null;
             removeStop();
@@ -225,10 +317,16 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
             return;
         }
         lostTicks = 0;
+        ServerSubLevel parentSub = (ServerSubLevel) parent;
+        dev.ryanhcode.sable.companion.math.Pose3dc parentPose = parentSub == null ? WORLD : parentSub.logicalPose();
         Direction facing = getBlockState().getValue(GunSwivelBlock.FACING);
         double sign = TurretAim.positiveWay(server, facing, partSub);
-        // While the walker is piloted, turn toward where the pilot looks.
-        double aimed = TurretAim.aim(server, worldPosition, facing, parentSub, partSub, angle);
+        // Bound to a controller in use: turn toward where its user looks. Otherwise, while the walker is piloted,
+        // toward where the pilot looks.
+        double aimed = SwivelControl.aim(server, this, facing, parentPose, partSub, angle);
+        if (Double.isNaN(aimed) && parentSub != null) {
+            aimed = TurretAim.aim(server, worldPosition, facing, parentSub, partSub, angle);
+        }
         aimed = limit(Double.isNaN(aimed) ? angle : aimed, sign);
         if (Math.abs(aimed - angle) > 1.0e-3) {
             angle = aimed;
@@ -237,7 +335,7 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
         Vector3d axis = new Vector3d(facing.getStepX(), facing.getStepY(), facing.getStepZ());
         boolean rebuilt = false;
         // Where the turret really is, about the axis (0 = as built), counted across turns.
-        Quaterniond rel = new Quaterniond(parentSub.logicalPose().orientation()).conjugate()
+        Quaterniond rel = new Quaterniond(parentPose.orientation()).conjugate()
                 .mul(partSub.logicalPose().orientation());
         double raw = 2 * Math.atan2(rel.x * axis.x + rel.y * axis.y + rel.z * axis.z, rel.w);
         if (Double.isNaN(actualTurns)) {
@@ -489,6 +587,21 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
             tag.put("FoldOffset", NbtUtils.writeBlockPos(foldOffset));
         }
         tag.putDouble("Angle", angle);
+        if (controller != null) {
+            tag.put(GunSwivelItem.CONTROLLER, NbtUtils.writeBlockPos(controller));
+            if (controllerDim != null) {
+                tag.putString(GunSwivelItem.CONTROLLER_DIM, controllerDim);
+            }
+        }
+        if (forward != null) {
+            tag.putString("Forward", forward.getSerializedName());
+        }
+        if (held) {
+            tag.putBoolean("Held", true);
+        }
+        if (owner != null) {
+            tag.putUUID("Owner", owner);
+        }
         if (!clientPacket) {
             SwivelCopy.schematic(tag, dev.ryanhcode.sable.api.schematic.SubLevelSchematicSerializationContext.Type.SAVE);
         }
@@ -504,5 +617,10 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
         head = NbtUtils.readBlockPos(tag, "Head").orElse(null);
         foldOffset = NbtUtils.readBlockPos(tag, "FoldOffset").orElse(null);
         angle = tag.getDouble("Angle");
+        controller = NbtUtils.readBlockPos(tag, GunSwivelItem.CONTROLLER).orElse(null);
+        controllerDim = tag.contains(GunSwivelItem.CONTROLLER_DIM) ? tag.getString(GunSwivelItem.CONTROLLER_DIM) : null;
+        forward = tag.contains("Forward") ? Direction.byName(tag.getString("Forward")) : null;
+        held = tag.getBoolean("Held");
+        owner = tag.hasUUID("Owner") ? tag.getUUID("Owner") : null;
     }
 }

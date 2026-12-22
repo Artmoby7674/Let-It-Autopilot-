@@ -57,6 +57,11 @@ public final class WeaponSelect {
     }
 
     /** Whether a weapon kind is selected while piloting, so left click fires it. */
+    /** The selected weapon group (a gun block id), or "" for None. */
+    public static String selectedId() {
+        return selectedId;
+    }
+
     public static boolean armed() {
         return PilotInput.isActive() && !selectedId.isEmpty() && !WeaponListClient.groups().isEmpty();
     }

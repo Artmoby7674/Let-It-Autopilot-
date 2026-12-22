@@ -89,6 +89,35 @@ public final class WalkerOwners extends SavedData {
         return null;
     }
 
+    /** Whether Open Parties and Claims is installed and working. */
+    public static boolean partiesActive() {
+        return OPAC && !opacFailed;
+    }
+
+    /**
+     * Whether a player may work gun swivels and controllers at {@code pos} (bind, assemble, fold): anywhere without
+     * Open Parties and Claims; with it, outside claims or in a claim of theirs, their party's or an allied party's.
+     * A block on a structure is judged where the structure is in the world.
+     */
+    public static boolean mayUse(ServerLevel level, BlockPos pos, net.minecraft.world.entity.player.Player player) {
+        if (!partiesActive()) {
+            return true;
+        }
+        try {
+            BlockPos at = pos;
+            SubLevel on = dev.ryanhcode.sable.Sable.HELPER.getContaining(level, pos);
+            if (on != null) {
+                at = BlockPos.containing(on.logicalPose().transformPosition(net.minecraft.world.phys.Vec3.atCenterOf(pos)));
+            }
+            UUID owner = OpacCompat.claimOwner(level, at);
+            return owner == null || friends(level.getServer(), owner, player.getUUID());
+        } catch (RuntimeException | LinkageError e) {
+            opacFailed = true;
+            LetItWalkAutopilot.LOGGER.warn("Open Parties and Claims claim check failed; claims are not checked", e);
+            return true;
+        }
+    }
+
     /** Whether two players are friends: the same player, same party or allied parties. */
     public static boolean friends(MinecraftServer server, @Nullable UUID a, @Nullable UUID b) {
         if (a == null || b == null) {

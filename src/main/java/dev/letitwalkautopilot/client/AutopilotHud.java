@@ -79,7 +79,7 @@ public final class AutopilotHud {
         }
         pos = blockPos.immutable();
         mode = ap.mode();
-        behavior = ap.behavior();
+        behavior = Math.max(0, dev.letitwalkautopilot.network.BehaviorNames.names().indexOf(ap.behaviorName()));
         tab = TAB_MODE;
         tabScroll = tab;
         optionTarget = selectedOption();
@@ -100,7 +100,12 @@ public final class AutopilotHud {
     }
 
     private static String[] options() {
-        return tab == TAB_MODE ? AutopilotBlockEntity.MODE_NAMES : AutopilotBlockEntity.BEHAVIOR_NAMES;
+        if (tab == TAB_MODE) {
+            return AutopilotBlockEntity.MODE_NAMES;
+        }
+        // Every behavior the server knows, its datapacks' included.
+        return dev.letitwalkautopilot.network.BehaviorNames.names().stream()
+                .map(dev.letitwalkautopilot.network.BehaviorNames::display).toArray(String[]::new);
     }
 
     // ---------------------------------------------------------------- input
@@ -168,7 +173,9 @@ public final class AutopilotHud {
 
     private static void send() {
         if (pos != null) {
-            PacketDistributor.sendToServer(new SetConfigPayload(pos, mode, behavior));
+            java.util.List<String> names = dev.letitwalkautopilot.network.BehaviorNames.names();
+            String name = names.get(clamp(behavior, 0, names.size() - 1));
+            PacketDistributor.sendToServer(new SetConfigPayload(pos, mode, name));
         }
     }
 
@@ -190,12 +197,14 @@ public final class AutopilotHud {
         int top = g.guiHeight() / 2 - PANEL_HEIGHT / 2;
         float a = openAmount;
 
-        // autopilot_hud.png: the panel (196x74) at 0,0; the tab bar (72x12) at 0,80; the option bar (106x12) at 0,96.
-        GuiTextures.blit(g, GuiTextures.AUTOPILOT_HUD, left, top, 0, 0, PANEL_WIDTH, PANEL_HEIGHT, a);
+        // autopilot_hud.png (128x128), drawn at double size: the panel (98x37) at 0,0; the tab bar (36x6) at 0,40;
+        // the option bar (53x6) at 0,48.
+        GuiTextures.blitDouble(g, GuiTextures.AUTOPILOT_HUD, 128, 128, left, top, PANEL_WIDTH, PANEL_HEIGHT,
+                0, 0, PANEL_WIDTH / 2, (PANEL_HEIGHT + 1) / 2, a);
 
         int listTop = top + (PANEL_HEIGHT - VISIBLE_ROWS * ROW_HEIGHT) / 2;
-        drawList(g, mc, left + 4, listTop, TAB_COLUMN_WIDTH - 8, 80, TAB_NAMES, tabScroll, tab, a);
-        drawList(g, mc, left + TAB_COLUMN_WIDTH + 6, listTop, PANEL_WIDTH - TAB_COLUMN_WIDTH - 10, 96,
+        drawList(g, mc, left + 4, listTop, TAB_COLUMN_WIDTH - 8, 40, TAB_NAMES, tabScroll, tab, a);
+        drawList(g, mc, left + TAB_COLUMN_WIDTH + 6, listTop, PANEL_WIDTH - TAB_COLUMN_WIDTH - 10, 48,
                 options(), optionScroll, selectedOption(), a);
     }
 
@@ -206,7 +215,8 @@ public final class AutopilotHud {
     private static void drawList(GuiGraphics g, Minecraft mc, int x, int y, int width, int barV,
                                  String[] items, float scroll, int selected, float a) {
         int centreY = y + ((VISIBLE_ROWS - 1) / 2) * ROW_HEIGHT;
-        GuiTextures.blit(g, GuiTextures.AUTOPILOT_HUD, x, centreY - 1, 0, barV, width, ROW_HEIGHT, a);
+        GuiTextures.blitDouble(g, GuiTextures.AUTOPILOT_HUD, 128, 128, x, centreY - 1, width, ROW_HEIGHT,
+                0, barV, (width + 1) / 2, ROW_HEIGHT / 2, a);
         for (int i = 0; i < items.length; i++) {
             float offset = i - scroll;
             float distance = Math.abs(offset);

@@ -1,0 +1,14 @@
+{
+  "values": [
+    {"id": "wariumce:tank_fire_projectile", "required": false},
+    {"id": "wariumce:large_ap_fire", "required": false},
+    {"id": "wariumce:large_heat_fire", "required": false},
+    {"id": "wariumce:large_solid_projectile", "required": false},
+    {"id": "wariumce:large_flak_projectile", "required": false},
+    {"id": "wariumce:large_smoke_fire", "required": false},
+    {"id": "wariumce:artillery_fire_projectile", "required": false},
+    {"id": "wariumce:artillery_solid_projectile", "required": false},
+    {"id": "wariumce:fire_artillery_projectile", "required": false},
+    {"id": "wariumce:gas_artillery_projectile", "required": false}
+  ]
+}

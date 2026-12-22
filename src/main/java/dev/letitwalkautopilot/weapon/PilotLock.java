@@ -29,7 +29,8 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * A pilot's target lock. With the autopilot in Weapons Control and a weapon kind selected, left click locks onto the structure or
+ * A pilot's target lock (also a controller user's: right click while using a controller with gun swivels, keyed by
+ * the user's own id; see SwivelControl). With the autopilot in Weapons Control and a weapon kind selected, left click locks onto the structure or
  * entity under the pilot's look (clicking the ground or the sky lets go). The walker's swivels turn to it, the
  * selected kind fires at it on its own, and WariumCE radar and strike spear missiles launched from the walker fly to
  * it. The lock goes when its target does, when it gets too far, or when nobody has piloted the walker for a while.
@@ -136,14 +137,27 @@ public final class PilotLock {
         if (root == null) {
             return;
         }
+        clickFor(level, pilot, root, new HashSet<>(WariumCompat.wholeWalker(level, core)));
+    }
+
+    /**
+     * Locks onto what {@code pilot} looks at, for {@code key}: a walker's root structure, or a controller user's own
+     * id (see SwivelControl). {@code own} are the structures that are theirs: never locked, and seen through.
+     */
+    static void clickFor(ServerLevel level, ServerPlayer pilot, UUID key, Set<UUID> own) {
+        UUID root = key;
         Vec3 eye = pilot.getEyePosition();
         SubLevel seat = Sable.HELPER.getContaining(level, eye);
         if (seat != null) {
             eye = seat.logicalPose().transformPosition(eye);
         }
         Vec3 dir = pilot.getViewVector(1f);   // already turned with the seat (like the main sight's)
+        // Toward the spot under the sight (sent by the client: in third person the camera is not at the eyes).
+        Vec3 aimed = AimPoints.of(pilot);
+        if (aimed != null && aimed.distanceToSqr(eye) > 1.0e-4) {
+            dir = aimed.subtract(eye).normalize();
+        }
         Vec3 end = eye.add(dir.scale(REACH));
-        Set<UUID> own = new HashSet<>(WariumCompat.wholeWalker(level, core));
         SightRay.Hit block = SightRay.hit(level, eye, end, pilot, own, SubLevel::logicalPose);
         double reach = block == null ? REACH : block.world().distanceTo(eye);
         Vec3 stop = eye.add(dir.scale(reach));
@@ -154,9 +168,11 @@ public final class PilotLock {
         long now = level.getGameTime();
         if (entityHit != null) {
             lock = new Lock(level, entityHit.getEntity().getUUID(), null, Vec3.ZERO, pilot.getUUID(), now);
-        } else if (block != null && block.sub() != null && !own.contains(block.sub().getUniqueId())
-                && !WariumCompat.root(level, block.sub()).getUniqueId().equals(root)) {
-            lock = new Lock(level, null, block.sub().getUniqueId(), block.local(), pilot.getUUID(), now);
+        } else if (block != null && block.sub() != null && !own.contains(block.sub().getUniqueId())) {
+            UUID hitRoot = WariumCompat.root(level, block.sub()).getUniqueId();
+            if (!hitRoot.equals(root) && !own.contains(hitRoot)) {
+                lock = new Lock(level, null, block.sub().getUniqueId(), block.local(), pilot.getUUID(), now);
+            }
         }
         if (lock == null) {
             if (LOCKS.remove(root) != null) {
@@ -234,7 +250,14 @@ public final class PilotLock {
     /** The pilot of a locked walker is still there. */
     static void seen(ServerLevel level, WalkerCoreBlockEntity core, ServerPlayer pilot) {
         UUID root = rootOf(level, core);
-        Lock lock = root == null ? null : LOCKS.get(root);
+        if (root != null) {
+            seenFor(level, root, pilot);
+        }
+    }
+
+    /** Whoever aims at {@code key}'s lock (a walker's pilot, a controller's user) is still there. */
+    static void seenFor(ServerLevel level, UUID key, ServerPlayer pilot) {
+        Lock lock = LOCKS.get(key);
         if (lock != null) {
             if (!lock.pilot.equals(pilot.getUUID())) {
                 lock.pilot = pilot.getUUID();

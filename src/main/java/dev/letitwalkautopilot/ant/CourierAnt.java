@@ -48,7 +48,8 @@ import java.util.function.Consumer;
 
 /**
  * The Courier Ant: a small mob that climbs any surface, picks up Create packages lying around and carries them on its
- * back to its home frogport (the frogport whose address it was given). With nothing to do it follows its player.
+ * back to its home frogport (the frogport whose address it was given). With nothing to do, an ant without a name
+ * follows its player; a named one waits where it is.
  * <p>
  * It does not use vanilla movement. While it stands on a surface it moves along waypoints from {@link SurfacePath}.
  * It walks either in the world or on a Sable sub-level (see {@link AntFrame}): on a sub-level its position, "up" and
@@ -355,8 +356,19 @@ public class CourierAnt extends PathfinderMob {
         approach(here, sub, target.position(), AntFrame.frameAt(level(), target.position()), PICKUP_REACH - 0.2);
     }
 
-    /** Walks after its owner while idle, stopping a couple of blocks away. */
+    /**
+     * Walks after its owner while idle, stopping a couple of blocks away. Only an ant without a name follows: a
+     * named one has a home frogport and waits for packages instead.
+     */
     private void follow(SurfacePath.Node here, SubLevel sub) {
+        if (hasCustomName() && !getCustomName().getString().isBlank()) {
+            if (following) {
+                following = false;
+                path = null;
+                stuckTicks = 0;
+            }
+            return;
+        }
         Player player = owner == null ? null : level().getPlayerByUUID(owner);
         if (player == null || player.isSpectator()) {
             return;

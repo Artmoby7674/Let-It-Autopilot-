@@ -38,6 +38,14 @@ if (!project.hasProperty('modpack_mods')) {
 }
 def modpackMods = file(project.modpack_mods)
 
+// Distant Horizons (optional): only its API classes, so its bundled libraries stay off the compile classpath.
+def extractDhApi = tasks.register('extractDhApi', Sync) {
+    from(zipTree(fileTree(modpackMods).matching { include 'DistantHorizons-*.jar' }.singleFile)) {
+        include 'com/seibel/distanthorizons/api/**'
+    }
+    into layout.buildDirectory.dir('dh-api')
+}
+
 dependencies {
     // Compile-time only: the modpack provides these at runtime.
     compileOnly files("${modpackMods}/create-1.21.1-6.0.10.jar")
@@ -47,6 +55,8 @@ dependencies {
     compileOnly files(fileTree(modpackMods).matching { include 'sable-photomancy-*.jar' }.files)
     // Open Parties and Claims (optional): walkers never fight walkers of the same party or allied parties.
     compileOnly files(fileTree(modpackMods).matching { include "open-parties-and-claims-*.jar" }.files)
+    // Distant Horizons (optional): sights reach its far terrain past the loaded chunks.
+    compileOnly files(layout.buildDirectory.dir('dh-api')) { builtBy extractDhApi }
     // Nested libraries inside Create (Ponder, Flywheel, Registrate) and Sable.
     compileOnly files(zipTree("${modpackMods}/create-1.21.1-6.0.10.jar").matching {
         include 'META-INF/jarjar/ponder-*.jar'

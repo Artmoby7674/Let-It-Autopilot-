@@ -30,7 +30,7 @@ public final class AutopilotNetwork {
     }
 
     public static void register(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar("3");   // bump whenever a payload is added or changes shape
+        PayloadRegistrar registrar = event.registrar("4");   // bump whenever a payload is added or changes shape
         registrar.playToServer(SetConfigPayload.TYPE, SetConfigPayload.CODEC, AutopilotNetwork::handleSetConfig);
         registrar.playToServer(SavePlanPayload.TYPE, SavePlanPayload.CODEC, AutopilotNetwork::handleSavePlan);
         registrar.playToClient(GunSightPayload.TYPE, GunSightPayload.CODEC,
@@ -49,6 +49,20 @@ public final class AutopilotNetwork {
                 (payload, context) -> context.enqueueWork(() -> LockClient.receive(payload)));
         registrar.playToServer(SetAntAddressPayload.TYPE, SetAntAddressPayload.CODEC,
                 AutopilotNetwork::handleSetAntAddress);
+        registrar.playToClient(BehaviorListPayload.TYPE, BehaviorListPayload.CODEC,
+                (payload, context) -> context.enqueueWork(() -> BehaviorNames.receive(payload.names())));
+        registrar.playToServer(AimPointPayload.TYPE, AimPointPayload.CODEC,
+                (payload, context) -> context.enqueueWork(() -> {
+                    if (context.player() instanceof net.minecraft.server.level.ServerPlayer sp) {
+                        dev.letitwalkautopilot.weapon.AimPoints.receive(sp, payload.point(), payload.look());
+                    }
+                }));
+        registrar.playToServer(LockClickPayload.TYPE, LockClickPayload.CODEC,
+                (payload, context) -> context.enqueueWork(() -> {
+                    if (context.player() instanceof net.minecraft.server.level.ServerPlayer sp) {
+                        dev.letitwalkautopilot.weapon.SwivelControl.lockClick(sp);
+                    }
+                }));
     }
 
     private static final StreamCodec<ByteBuf, net.minecraft.world.phys.Vec3> VEC3 = StreamCodec.composite(
@@ -72,7 +86,8 @@ public final class AutopilotNetwork {
     public record GunSightPayload(java.util.UUID body, int freedom, net.minecraft.world.phys.Vec3 axis,
                                   net.minecraft.world.phys.Vec3 forward, java.util.List<GunRay> guns,
                                   java.util.List<dev.letitwalkautopilot.util.SightMath.Arc> arcs,
-                                  boolean weaponsControl, java.util.List<java.util.UUID> own)
+                                  boolean weaponsControl, java.util.List<java.util.UUID> own,
+                                  boolean remote)
             implements CustomPacketPayload {
         public static final Type<GunSightPayload> TYPE =
                 new Type<>(ResourceLocation.fromNamespaceAndPath(MODID, "gun_sight"));
@@ -94,10 +109,12 @@ public final class AutopilotNetwork {
                     ARCS.encode(buf, p.arcs());
                     ByteBufCodecs.BOOL.encode(buf, p.weaponsControl());
                     OWN.encode(buf, p.own());
+                    ByteBufCodecs.BOOL.encode(buf, p.remote());
                 },
                 buf -> new GunSightPayload(net.minecraft.core.UUIDUtil.STREAM_CODEC.decode(buf),
                         ByteBufCodecs.VAR_INT.decode(buf), VEC3.decode(buf), VEC3.decode(buf), RAYS.decode(buf),
-                        ARCS.decode(buf), ByteBufCodecs.BOOL.decode(buf), OWN.decode(buf)));
+                        ARCS.decode(buf), ByteBufCodecs.BOOL.decode(buf), OWN.decode(buf),
+                        ByteBufCodecs.BOOL.decode(buf)));
 
         @Override
         public Type<? extends CustomPacketPayload> type() {
@@ -125,14 +142,76 @@ public final class AutopilotNetwork {
      * {@code speed}: its shell's muzzle speed in blocks per tick (falling like an arrow), or 0 when unknown (drawn as a
      * straight line).
      */
+    /**
+     * A gun's ray; {@code kind} is its weapon group (the gun's block id; "cbc" for a Create Big Cannons cannon), and its
+     * shells fly at {@code speed} (0 unknown), keeping {@code drag} of their speed and falling {@code gravity} a tick.
+     */
     public record GunRay(java.util.UUID part, net.minecraft.world.phys.Vec3 origin, net.minecraft.world.phys.Vec3 dir,
-                         float speed) {
-        public static final StreamCodec<ByteBuf, GunRay> CODEC = StreamCodec.composite(
-                net.minecraft.core.UUIDUtil.STREAM_CODEC, GunRay::part,
-                VEC3, GunRay::origin,
-                VEC3, GunRay::dir,
-                ByteBufCodecs.FLOAT, GunRay::speed,
-                GunRay::new);
+                         float speed, String kind, float drag, float gravity, int type) {
+        // Eight fields: more than StreamCodec.composite takes, so written out by hand. {@code type}: a GunType ordinal.
+        public static final StreamCodec<ByteBuf, GunRay> CODEC = StreamCodec.of(
+                (buf, r) -> {
+                    net.minecraft.core.UUIDUtil.STREAM_CODEC.encode(buf, r.part());
+                    VEC3.encode(buf, r.origin());
+                    VEC3.encode(buf, r.dir());
+                    ByteBufCodecs.FLOAT.encode(buf, r.speed());
+                    ByteBufCodecs.stringUtf8(128).encode(buf, r.kind());
+                    ByteBufCodecs.FLOAT.encode(buf, r.drag());
+                    ByteBufCodecs.FLOAT.encode(buf, r.gravity());
+                    ByteBufCodecs.VAR_INT.encode(buf, r.type());
+                },
+                buf -> new GunRay(net.minecraft.core.UUIDUtil.STREAM_CODEC.decode(buf), VEC3.decode(buf),
+                        VEC3.decode(buf), ByteBufCodecs.FLOAT.decode(buf), ByteBufCodecs.stringUtf8(128).decode(buf),
+                        ByteBufCodecs.FLOAT.decode(buf), ByteBufCodecs.FLOAT.decode(buf),
+                        ByteBufCodecs.VAR_INT.decode(buf)));
+    }
+
+    /** The behaviors this server knows, built-in ones first (sent on joining and after /reload). */
+    public record BehaviorListPayload(java.util.List<String> names) implements CustomPacketPayload {
+        public static final Type<BehaviorListPayload> TYPE =
+                new Type<>(ResourceLocation.fromNamespaceAndPath(MODID, "behavior_list"));
+
+        public static final StreamCodec<ByteBuf, BehaviorListPayload> CODEC = StreamCodec.composite(
+                ByteBufCodecs.stringUtf8(64).apply(ByteBufCodecs.list(256)), BehaviorListPayload::names,
+                BehaviorListPayload::new);
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    /** A controller's user right-clicked while aiming: lock onto what is under the sight, or let go. */
+    public record LockClickPayload() implements CustomPacketPayload {
+        public static final LockClickPayload INSTANCE = new LockClickPayload();
+        public static final Type<LockClickPayload> TYPE =
+                new Type<>(ResourceLocation.fromNamespaceAndPath(MODID, "lock_click"));
+        public static final StreamCodec<ByteBuf, LockClickPayload> CODEC = StreamCodec.unit(INSTANCE);
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    /**
+     * Where the player's camera ray hits (the centre of their screen), and which way the camera looks (in the world:
+     * the server cannot tell when the camera does not turn with the structure), sent every tick while aiming.
+     */
+    public record AimPointPayload(net.minecraft.world.phys.Vec3 point, net.minecraft.world.phys.Vec3 look)
+            implements CustomPacketPayload {
+        public static final Type<AimPointPayload> TYPE =
+                new Type<>(ResourceLocation.fromNamespaceAndPath(MODID, "aim_point"));
+
+        public static final StreamCodec<ByteBuf, AimPointPayload> CODEC = StreamCodec.composite(
+                VEC3, AimPointPayload::point,
+                VEC3, AimPointPayload::look,
+                AimPointPayload::new);
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
     }
 
     /**
@@ -270,12 +349,15 @@ public final class AutopilotNetwork {
                 if (player.level() instanceof net.minecraft.server.level.ServerLevel serverLevel) {
                     be.claim(serverLevel);   // taking over a wild mech defeats it
                 }
-                be.applyConfig(payload.mode(), payload.behavior());
+                // Only behaviors this server knows (its datapacks included).
+                String name = payload.behavior();
+                be.applyConfig(payload.mode(), dev.letitwalkautopilot.data.WalkerBehaviors.exists(name) ? name
+                        : be.behaviorName());
             }
         });
     }
 
-    public record SetConfigPayload(BlockPos pos, int mode, int behavior)
+    public record SetConfigPayload(BlockPos pos, int mode, String behavior)
             implements CustomPacketPayload {
         public static final Type<SetConfigPayload> TYPE =
                 new Type<>(ResourceLocation.fromNamespaceAndPath(MODID, "set_config"));
@@ -283,7 +365,7 @@ public final class AutopilotNetwork {
         public static final StreamCodec<ByteBuf, SetConfigPayload> CODEC = StreamCodec.composite(
                 BlockPos.STREAM_CODEC, SetConfigPayload::pos,
                 ByteBufCodecs.VAR_INT, SetConfigPayload::mode,
-                ByteBufCodecs.VAR_INT, SetConfigPayload::behavior,
+                ByteBufCodecs.stringUtf8(64), SetConfigPayload::behavior,
                 SetConfigPayload::new);
 
         @Override

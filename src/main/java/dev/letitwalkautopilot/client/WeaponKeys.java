@@ -23,6 +23,28 @@ public final class WeaponKeys {
             KeyConflictContext.IN_GAME, KeyModifier.SHIFT, InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_Z, CATEGORY);
     public static final KeyMapping NEXT = new KeyMapping("key.letitwalk_autopilot.weapon_next",
             KeyConflictContext.IN_GAME, KeyModifier.SHIFT, InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_X, CATEGORY);
+    /**
+     * Only while the sights are up: so the zoom keys may share a key with movement (sprint) without Controls
+     * showing a conflict.
+     */
+    public static final net.neoforged.neoforge.client.settings.IKeyConflictContext AIMING =
+            new net.neoforged.neoforge.client.settings.IKeyConflictContext() {
+                @Override
+                public boolean isActive() {
+                    return KeyConflictContext.IN_GAME.isActive() && AimCrosshair.sightsUp();
+                }
+
+                @Override
+                public boolean conflicts(net.neoforged.neoforge.client.settings.IKeyConflictContext other) {
+                    return other == this;
+                }
+            };
+    /** Zoom onto the sight while aiming, on and off at each press; the sprint key (left Ctrl) by default. */
+    public static final KeyMapping ZOOM_TOGGLE = new KeyMapping("key.letitwalk_autopilot.zoom_toggle",
+            AIMING, InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_LEFT_CONTROL, CATEGORY);
+    /** Zoom onto the sight while held; unbound by default. */
+    public static final KeyMapping ZOOM_HOLD = new KeyMapping("key.letitwalk_autopilot.zoom_hold",
+            AIMING, InputConstants.UNKNOWN, CATEGORY);
 
     private WeaponKeys() {
     }
@@ -31,5 +53,7 @@ public final class WeaponKeys {
     public static void register(RegisterKeyMappingsEvent event) {
         event.register(PREVIOUS);
         event.register(NEXT);
+        event.register(ZOOM_TOGGLE);
+        event.register(ZOOM_HOLD);
     }
 }

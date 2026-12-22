@@ -1,0 +1,344 @@
+{
+  "values": [
+    {
+      "id": "createbigcannons:ap_autocannon",
+      "required": false
+    },
+    {
+      "id": "createbigcannons:ap_shell",
+      "required": false
+    },
+    {
+      "id": "createbigcannons:ap_shot",
+      "required": false
+    },
+    {
+      "id": "createbigcannons:bag_of_grapeshot",
+      "required": false
+    },
+    {
+      "id": "createbigcannons:drop_mortar_shell",
+      "required": false
+    },
+    {
+      "id": "createbigcannons:flak_autocannon",
+      "required": false
+    },
+    {
+      "id": "createbigcannons:flak_burst",
+      "required": false
+    },
+    {
+      "id": "createbigcannons:fluid_shell",
+      "required": false
+    },
+    {
+      "id": "createbigcannons:grapeshot_burst",
+      "required": false
+    },
+    {
+      "id": "createbigcannons:he_shell",
+      "required": false
+    },
+    {
+      "id": "createbigcannons:machine_gun_bullet",
+      "required": false
+    },
+    {
+      "id": "createbigcannons:mortar_stone",
+      "required": false
+    },
+    {
+      "id": "createbigcannons:shot",
+      "required": false
+    },
+    {
+      "id": "createbigcannons:shrapnel_burst",
+      "required": false
+    },
+    {
+      "id": "createbigcannons:shrapnel_shell",
+      "required": false
+    },
+    {
+      "id": "createbigcannons:smoke_shell",
+      "required": false
+    },
+    {
+      "id": "createbigcannons:traffic_cone",
+      "required": false
+    },
+    {
+      "id": "wariumce:hv_particle_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:smallbulletfire_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:bulletfire_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:large_bullet_fire_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:tank_fire_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:artillery_fire_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:rocket",
+      "required": false
+    },
+    {
+      "id": "wariumce:heat",
+      "required": false
+    },
+    {
+      "id": "wariumce:large_heat_fire",
+      "required": false
+    },
+    {
+      "id": "wariumce:large_ap_fire",
+      "required": false
+    },
+    {
+      "id": "wariumce:grenade_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:tinyprojectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:huge_bullet_fire",
+      "required": false
+    },
+    {
+      "id": "wariumce:large_bomb_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:super_large_bomb_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:nuclear_bomb_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:fire_bomb_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:medium_bomb_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:large_rocket",
+      "required": false
+    },
+    {
+      "id": "wariumce:large_flak_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:small_bomb_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:torpedo",
+      "required": false
+    },
+    {
+      "id": "wariumce:incindiary_rocket_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:artillery_solid_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:incendiary_grenade_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:incendiary_bottle_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:mortar_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:small_bullet_alt",
+      "required": false
+    },
+    {
+      "id": "wariumce:genericlarge_bullet",
+      "required": false
+    },
+    {
+      "id": "wariumce:sb_tracer_fire",
+      "required": false
+    },
+    {
+      "id": "wariumce:mb_tracer_fire",
+      "required": false
+    },
+    {
+      "id": "wariumce:small_shell_fire",
+      "required": false
+    },
+    {
+      "id": "wariumce:breeching_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:huge_fragment",
+      "required": false
+    },
+    {
+      "id": "wariumce:generic_large_bullet_green",
+      "required": false
+    },
+    {
+      "id": "wariumce:small_ai_bullet",
+      "required": false
+    },
+    {
+      "id": "wariumce:medium_ai_bullet",
+      "required": false
+    },
+    {
+      "id": "wariumce:huge_ai_bullet",
+      "required": false
+    },
+    {
+      "id": "wariumce:cluster_rocket",
+      "required": false
+    },
+    {
+      "id": "wariumce:drill_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:large_solid_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:small_bullet_hp",
+      "required": false
+    },
+    {
+      "id": "wariumce:small_bullet_stealth",
+      "required": false
+    },
+    {
+      "id": "wariumce:ap_medium_bullet",
+      "required": false
+    },
+    {
+      "id": "wariumce:stealth_medium_bullet",
+      "required": false
+    },
+    {
+      "id": "wariumce:large_ap_bullet",
+      "required": false
+    },
+    {
+      "id": "wariumce:large_stealth_bullet",
+      "required": false
+    },
+    {
+      "id": "wariumce:bunker_buster_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:block_buster_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:gas_bomb_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:gas_artillery_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:ir_missile",
+      "required": false
+    },
+    {
+      "id": "wariumce:cluster_bomb_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:ai_stealth_bullet",
+      "required": false
+    },
+    {
+      "id": "wariumce:extra_large_bullet_fire",
+      "required": false
+    },
+    {
+      "id": "wariumce:ordinance_fusion_bomb_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:fire_artillery_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:fire_spear_rocket_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:seeker_spear_missile_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:strike_spear_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:small_flak_shell_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:radar_spear_missile_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:large_radar_missile_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:thermal_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:huge_he_bullet_fire",
+      "required": false
+    },
+    {
+      "id": "wariumce:impact_grenade_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:large_torpedo",
+      "required": false
+    },
+    {
+      "id": "wariumce:small_ap_cannon_fire",
+      "required": false
+    }
+  ]
+}

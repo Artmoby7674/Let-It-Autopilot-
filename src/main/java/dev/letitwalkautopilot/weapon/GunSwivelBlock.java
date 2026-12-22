@@ -21,6 +21,18 @@ import net.minecraft.world.level.block.state.properties.EnumProperty;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jetbrains.annotations.Nullable;
+import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.sublevel.SubLevel;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
+import org.joml.Quaterniond;
+import org.joml.Vector3d;
 
 import java.util.EnumMap;
 import java.util.Map;
@@ -87,6 +99,97 @@ public class GunSwivelBlock extends DirectionalBlock implements EntityBlock {
             case BASE -> BASE.get(facing);
             case HEAD -> HEAD.get(facing);
         };
+    }
+
+    /** The turret's front, for aiming a turret with no gun: the side square to the axis the placer looks toward. */
+    @Override
+    public void setPlacedBy(Level level, BlockPos pos, BlockState state, @Nullable LivingEntity placer, ItemStack stack) {
+        super.setPlacedBy(level, pos, state, placer, stack);
+        if (level.isClientSide || placer == null || !(level.getBlockEntity(pos) instanceof GunSwivelBlockEntity be)) {
+            return;
+        }
+        if (placer instanceof Player p) {
+            be.setOwner(p.getUUID());
+        }
+        Vec3 look = placer.getViewVector(1.0f);
+        Vector3d v = new Vector3d(look.x, look.y, look.z);
+        SubLevel on = Sable.HELPER.getContaining(level, pos);
+        if (on != null) {
+            new Quaterniond(on.logicalPose().orientation()).conjugate().transform(v);   // into the structure's space
+        }
+        Direction facing = state.getValue(FACING);
+        Direction best = null;
+        double bestDot = 0.3;
+        for (Direction d : Direction.values()) {
+            if (d.getAxis() == facing.getAxis()) {
+                continue;
+            }
+            double dot = v.x * d.getStepX() + v.y * d.getStepY() + v.z * d.getStepZ();
+            if (dot > bestDot) {
+                bestDot = dot;
+                best = d;
+            }
+        }
+        if (best != null) {
+            be.setForward(best);
+        }
+    }
+
+    /**
+     * Right-click with an empty hand: assembles the turret on the swivel into its own turning part, or folds an
+     * assembled one back into blocks (clicking its base or its head).
+     */
+    @Override
+    protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player,
+                                               BlockHitResult hit) {
+        if (!player.getMainHandItem().isEmpty()) {
+            return InteractionResult.PASS;
+        }
+        if (!(level instanceof ServerLevel server)) {
+            return InteractionResult.SUCCESS;
+        }
+        if (!dev.letitwalkautopilot.compat.WalkerOwners.mayUse(server, pos, player)) {
+            player.displayClientMessage(Component.translatable("message.letitwalk_autopilot.swivel.claimed"), true);
+            return InteractionResult.CONSUME;
+        }
+        String message = switch (state.getValue(PART)) {
+            case WHOLE -> {
+                if (level.getBlockEntity(pos) instanceof GunSwivelBlockEntity be) {
+                    be.setHeld(false);
+                }
+                yield TurretAssembly.split(server, pos, true).key();
+            }
+            case BASE -> level.getBlockEntity(pos) instanceof GunSwivelBlockEntity be ? fold(server, be) : null;
+            case HEAD -> {
+                GunSwivelBlockEntity base = baseOf(server, pos);
+                yield base != null ? fold(server, base) : null;
+            }
+        };
+        if (message != null) {
+            player.displayClientMessage(Component.translatable(message), true);
+        }
+        return InteractionResult.CONSUME;
+    }
+
+    private static String fold(ServerLevel level, GunSwivelBlockEntity base) {
+        return TurretFold.foldOne(level, base) ? "message.letitwalk_autopilot.swivel.disassembled"
+                : "message.letitwalk_autopilot.swivel.failed";
+    }
+
+    /** The base swivel turning the turret part this head block is on. */
+    @Nullable
+    private static GunSwivelBlockEntity baseOf(ServerLevel level, BlockPos head) {
+        SubLevel part = Sable.HELPER.getContaining(level, head);
+        if (part == null) {
+            return null;
+        }
+        for (GunSwivelBlockEntity s : GunSwivelBlockEntity.LOADED) {
+            if (s.getLevel() == level && part.getUniqueId().equals(s.turret())
+                    && s.getBlockState().getValue(PART) == Part.BASE) {
+                return s;
+            }
+        }
+        return null;
     }
 
     @Override

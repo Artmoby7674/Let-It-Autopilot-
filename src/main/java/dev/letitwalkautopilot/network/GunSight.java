@@ -16,9 +16,20 @@ public final class GunSight {
         receivedAt = System.currentTimeMillis();
     }
 
-    /** The sight, if one arrived in the last second (the server sends one every quarter second while piloting). */
+    /**
+     * The sight, if one arrived lately (the server sends one every quarter second while piloting a walker or using a
+     * controller with gun swivels bound to it; a controller's goes stale sooner, so leaving it ends the view quickly).
+     */
     @Nullable
     public static AutopilotNetwork.GunSightPayload current() {
-        return System.currentTimeMillis() - receivedAt < 1000 ? latest : null;
+        AutopilotNetwork.GunSightPayload p = latest;
+        long age = System.currentTimeMillis() - receivedAt;
+        return p != null && age < (p.remote() ? 600 : 1000) ? p : null;
+    }
+
+    /** True while using a controller that has gun swivels bound to it. */
+    public static boolean controlling() {
+        AutopilotNetwork.GunSightPayload p = current();
+        return p != null && p.remote();
     }
 }

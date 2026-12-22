@@ -26,6 +26,23 @@ public final class GuiTextures {
         blit(g, sheet, 256, 256, x, y, u, v, w, h, alpha);
     }
 
+    /**
+     * Draws part of a sheet at twice its size: each texture pixel covers 2x2 screen pixels. u, v, w and h are in
+     * texture pixels; the drawn size is 2w x 2h (the width or height given overrides that, for odd fits).
+     */
+    public static void blitDouble(GuiGraphics g, ResourceLocation sheet, int sheetW, int sheetH, int x, int y,
+                                  int drawW, int drawH, int u, int v, int w, int h, float alpha) {
+        if (alpha <= 0.002f) {
+            return;
+        }
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        g.setColor(1f, 1f, 1f, alpha);
+        g.blit(sheet, x, y, drawW, drawH, u, v, w, h, sheetW, sheetH);
+        g.setColor(1f, 1f, 1f, 1f);
+        RenderSystem.disableBlend();
+    }
+
     /** One element on a sheet: where it is and how big. */
     public record Sprite(ResourceLocation sheet, int sheetW, int sheetH, int u, int v, int w, int h) {
         public void draw(GuiGraphics g, int x, int y) {

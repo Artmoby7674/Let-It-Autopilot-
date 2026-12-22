@@ -69,6 +69,41 @@ public final class PlotScan {
         return out;
     }
 
+    /**
+     * Every non-air block in the sub-level's loaded plot chunks with its state, skipping empty chunk sections: much
+     * cheaper than walking the whole bounding box of a big, mostly hollow structure.
+     */
+    public static void forEach(SubLevel sub,
+                               java.util.function.BiConsumer<net.minecraft.core.BlockPos, net.minecraft.world.level.block.state.BlockState> action) {
+        net.minecraft.core.BlockPos.MutableBlockPos pos = new net.minecraft.core.BlockPos.MutableBlockPos();
+        for (PlotChunkHolder holder : sub.getPlot().getLoadedChunks()) {
+            LevelChunk chunk = holder.getChunk();
+            if (chunk == null) {
+                continue;
+            }
+            var sections = chunk.getSections();
+            int x0 = chunk.getPos().getMinBlockX();
+            int z0 = chunk.getPos().getMinBlockZ();
+            for (int i = 0; i < sections.length; i++) {
+                var section = sections[i];
+                if (section == null || section.hasOnlyAir()) {
+                    continue;
+                }
+                int y0 = net.minecraft.core.SectionPos.sectionToBlockCoord(chunk.getSectionYFromSectionIndex(i));
+                for (int y = 0; y < 16; y++) {
+                    for (int z = 0; z < 16; z++) {
+                        for (int x = 0; x < 16; x++) {
+                            var state = section.getBlockState(x, y, z);
+                            if (!state.isAir()) {
+                                action.accept(pos.set(x0 + x, y0 + y, z0 + z), state);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /** All block entities of that class on the sub-level. */
     public static <T extends BlockEntity> List<T> all(SubLevel sub, Class<T> type) {
         List<T> out = new ArrayList<>();

@@ -33,6 +33,8 @@ public class MechConfigScreen extends Screen {
     private final Screen parent;
     private final ModContainer container;
     private final List<MechList.Entry> working;
+    /** Mechs from datapacks (while a world is open): listed after the file's, read-only. */
+    private final List<dev.letitwalkautopilot.data.DataMechs.DataMech> data = dev.letitwalkautopilot.data.DataMechs.all();
     /** Files of entries removed in this session: moved out of the schematics folder on Done. */
     private final List<String> removed = new ArrayList<>();
     private int selected;
@@ -110,8 +112,12 @@ public class MechConfigScreen extends Screen {
                 .withValues(List.of(1, 2, 3, 4, 5, 6, 7, 8)).withInitialValue(e.sizeClass)
                 .create(x + half + 4, y, half, 20, Component.literal("Size class"), (b, v) -> e.sizeClass = v));
         y += 24;
-        addRenderableWidget(CycleButton.<String>builder(v -> Component.literal(capital(v)))
-                .withValues(Arrays.asList(MechList.BEHAVIORS)).withInitialValue(e.behaviorName())
+        List<String> behaviors = new ArrayList<>(MechList.behaviors());
+        if (!behaviors.contains(e.behaviorName())) {
+            behaviors.add(e.behaviorName());   // from a datapack this game has not loaded
+        }
+        addRenderableWidget(CycleButton.<String>builder(v -> Component.literal(capital(v.replace('_', ' '))))
+                .withValues(behaviors).withInitialValue(e.behaviorName())
                 .create(x, y, half, 20, Component.literal("Behavior"), (b, v) -> e.behavior = MechList.behaviorIndex(v)));
         addRenderableWidget(CycleButton.onOffBuilder(e.water)
                 .create(x + half + 4, y, half, 20, Component.literal("Over water"), (b, v) -> e.water = v));
@@ -144,6 +150,17 @@ public class MechConfigScreen extends Screen {
     @Nullable
     private MechList.Entry current() {
         return selected >= 0 && selected < working.size() ? working.get(selected) : null;
+    }
+
+    /** The selected datapack mech, or null. */
+    @Nullable
+    private dev.letitwalkautopilot.data.DataMechs.DataMech currentData() {
+        int i = selected - working.size();
+        return i >= 0 && i < data.size() ? data.get(i) : null;
+    }
+
+    private int rows() {
+        return working.size() + data.size();
     }
 
     // ---------------------------------------------------------------- actions
@@ -285,13 +302,14 @@ public class MechConfigScreen extends Screen {
         int x = listX();
         int y = listY();
         g.fill(x - 2, y - 2, x + listW() + 2, y + listRows() * ROW + 2, 0x80000000);
-        if (working.isEmpty()) {
+        if (rows() == 0) {
             g.drawString(font, "No mechs yet.", x + 4, y + 4, IDLE, false);
             g.drawString(font, "Press \"Add saved build\".", x + 4, y + 4 + ROW, IDLE, false);
         }
-        for (int i = 0; i < listRows() && scroll + i < working.size(); i++) {
+        for (int i = 0; i < listRows() && scroll + i < rows(); i++) {
             int index = scroll + i;
-            MechList.Entry e = working.get(index);
+            boolean fromData = index >= working.size();
+            MechList.Entry e = fromData ? data.get(index - working.size()).entry() : working.get(index);
             int ry = y + i * ROW;
             boolean hover = mouseX >= x && mouseX < x + listW() && mouseY >= ry && mouseY < ry + ROW;
             if (index == selected) {
@@ -299,17 +317,36 @@ public class MechConfigScreen extends Screen {
             } else if (hover) {
                 g.fill(x, ry, x + listW(), ry + ROW, 0x40FFFFFF);
             }
-            String tag = "  " + e.sizeClass + " " + e.behaviorName().substring(0, 3);
+            String tag = (fromData ? "  DP " : "  ") + e.sizeClass + " "
+                    + e.behaviorName().substring(0, Math.min(3, e.behaviorName().length()));
             int tagW = font.width(tag);
-            g.drawString(font, font.plainSubstrByWidth(e.name(), listW() - 8 - tagW), x + 4, ry + 3,
-                    e.enabled ? TEXT : IDLE, false);
+            String label = fromData ? data.get(index - working.size()).name() : e.name();
+            g.drawString(font, font.plainSubstrByWidth(label, listW() - 8 - tagW), x + 4, ry + 3,
+                    e.enabled && !fromData ? TEXT : IDLE, false);
             g.drawString(font, tag, x + listW() - 4 - tagW, ry + 3, IDLE, false);
         }
 
         // The selected mech's settings.
         MechList.Entry e = current();
+        dev.letitwalkautopilot.data.DataMechs.DataMech dm = currentData();
         int ex = edX();
-        if (e != null) {
+        if (dm != null) {
+            MechList.Entry d = dm.entry();
+            int ly = listY();
+            g.drawString(font, font.plainSubstrByWidth(dm.name(), edW()), ex, ly, TEXT, false);
+            g.drawString(font, font.plainSubstrByWidth("From a datapack: " + dm.id(), edW()), ex, ly + 11, IDLE, false);
+            String[] lines = {
+                    "Spawns: " + (d.enabled ? "on" : "off") + "    Size class: " + d.sizeClass,
+                    "Behavior: " + capital(d.behaviorName().replace('_', ' ')) + "    Over water: " + (d.water ? "on" : "off"),
+                    "Weight: " + trim(d.weight),
+                    "Dimensions: " + (d.dimensions.isEmpty() ? "any" : String.join(", ", d.dimensions)),
+                    "Biomes: " + (d.biomes.isEmpty() ? "any land biome" : String.join(", ", d.biomes))};
+            for (int i = 0; i < lines.length; i++) {
+                g.drawString(font, font.plainSubstrByWidth(lines[i], edW()), ex, ly + 30 + i * 12, TEXT, false);
+            }
+            g.drawString(font, "Read-only: change it in its datapack.", ex, ly + 30 + lines.length * 12 + 8,
+                    0x707070, false);
+        } else if (e != null) {
             g.drawString(font, font.plainSubstrByWidth(e.name(), edW()), ex, listY(), TEXT, false);
             String from = source != null ? "From " + source.path() : e.source.isEmpty() ? "In the schematics folder"
                     : "Save not found: " + e.source;
@@ -335,7 +372,7 @@ public class MechConfigScreen extends Screen {
         int y = listY();
         if (button == 0 && mouseX >= x && mouseX < x + listW() && mouseY >= y && mouseY < y + listRows() * ROW) {
             int index = scroll + (int) ((mouseY - y) / ROW);
-            if (index < working.size() && index != selected) {
+            if (index < rows() && index != selected) {
                 select(index);
                 return true;
             }
@@ -346,7 +383,7 @@ public class MechConfigScreen extends Screen {
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
         if (mouseX < edX()) {
-            scroll = Math.max(0, Math.min(Math.max(0, working.size() - listRows()), scroll - (int) Math.signum(scrollY)));
+            scroll = Math.max(0, Math.min(Math.max(0, rows() - listRows()), scroll - (int) Math.signum(scrollY)));
             return true;
         }
         return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);

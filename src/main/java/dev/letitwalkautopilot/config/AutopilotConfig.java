@@ -33,6 +33,8 @@ public final class AutopilotConfig {
     public static final ModConfigSpec.DoubleValue LIGHT_RELOAD_SECONDS;
     public static final ModConfigSpec.DoubleValue HEAVY_RELOAD_SECONDS;
     public static final ModConfigSpec.DoubleValue MISSILE_RELOAD_SECONDS;
+    public static final ModConfigSpec.BooleanValue SHELL_CHUNK_LOADING;
+    public static final ModConfigSpec.IntValue SHELL_MAX_DISTANCE;
     public static final ModConfigSpec.IntValue ANT_SEARCH_RADIUS;
     public static final ModConfigSpec.IntValue ANT_DELIVERY_RANGE;
     public static final ModConfigSpec.DoubleValue ANT_SPEED;
@@ -123,6 +125,13 @@ public final class AutopilotConfig {
                 .defineInRange("heavyReloadSeconds", 0.0, 0.0, 600.0);
         MISSILE_RELOAD_SECONDS = b.comment("Seconds before an empty Spear rocket pod is reloaded.")
                 .defineInRange("missileReloadSeconds", 0.0, 0.0, 600.0);
+        SHELL_CHUNK_LOADING = b.comment("Keep the chunks under flying long-range shells loaded, so they keep flying past loaded",
+                        "terrain and land there (the entity tag letitwalk_autopilot:long_range_shells: WariumCE artillery",
+                        "and battle cannon shells). Each shot loads, and may generate, a strip of chunks along its path.")
+                .define("shellChunkLoading", true);
+        SHELL_MAX_DISTANCE = b.comment("How far (blocks, from where it was fired) a shell may keep chunks loaded. Past this it",
+                        "stops at the edge of loaded terrain as usual.")
+                .defineInRange("shellMaxDistance", 2048, 16, 65536);
         b.pop();
 
         b.push("courier_ant");

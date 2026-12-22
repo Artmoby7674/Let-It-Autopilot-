@@ -7,7 +7,7 @@ import java.util.Optional;
  * Parsed from a schematic file name: {@code <behavior>_<feet>_<body>_<size>}, e.g. {@code aggressive_hover_spider_2}.
  * Behavior is required, size is 1 to 8, the feet flag {@code hover} is optional, and the body is everything between.
  */
-public record MechProfile(String fileName, int behavior, boolean hover, String body, int sizeClass) {
+public record MechProfile(String fileName, String behavior, boolean hover, String body, int sizeClass) {
     private static final String[] BEHAVIORS = {"passive", "aggressive", "cautious", "skittish", "guardian"};
 
     public static Optional<MechProfile> parse(String fileName) {
@@ -16,8 +16,8 @@ public record MechProfile(String fileName, int behavior, boolean hover, String b
         if (parts.length < 3) {
             return Optional.empty();
         }
-        int behavior = indexOf(BEHAVIORS, parts[0]);
-        if (behavior < 0) {
+        String behavior = parts[0];
+        if (indexOf(BEHAVIORS, behavior) < 0) {
             return Optional.empty();
         }
         int size;

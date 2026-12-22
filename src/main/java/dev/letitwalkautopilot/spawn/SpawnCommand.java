@@ -29,8 +29,6 @@ import java.util.Locale;
  */
 @EventBusSubscriber(modid = LetItWalkAutopilot.MODID)
 public final class SpawnCommand {
-    private static final String[] BEHAVIORS = Arrays.stream(AutopilotBlockEntity.BEHAVIOR_NAMES)
-            .map(n -> n.toLowerCase(Locale.ROOT)).toArray(String[]::new);
 
     private SpawnCommand() {
     }
@@ -43,26 +41,25 @@ public final class SpawnCommand {
                 .then(Commands.literal("spawn")
                         .then(Commands.argument("schematic", StringArgumentType.word())
                                 .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(MechSpawner.schematicNames(), builder))
-                                .executes(ctx -> spawn(ctx, null, -1))
+                                .executes(ctx -> spawn(ctx, null, null))
                                 .then(Commands.argument("pos", BlockPosArgument.blockPos())
-                                        .executes(ctx -> spawn(ctx, BlockPosArgument.getLoadedBlockPos(ctx, "pos"), -1))
+                                        .executes(ctx -> spawn(ctx, BlockPosArgument.getLoadedBlockPos(ctx, "pos"), null))
                                         .then(Commands.argument("behavior", StringArgumentType.word())
-                                                .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(BEHAVIORS, builder))
+                                                .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
+                                                        dev.letitwalkautopilot.data.WalkerBehaviors.names(), builder))
                                                 .executes(ctx -> spawn(ctx, BlockPosArgument.getLoadedBlockPos(ctx, "pos"),
                                                         behavior(StringArgumentType.getString(ctx, "behavior")))))))));
     }
 
-    private static int behavior(String name) throws CommandSyntaxException {
-        for (int i = 0; i < BEHAVIORS.length; i++) {
-            if (BEHAVIORS[i].equalsIgnoreCase(name)) {
-                return i;
-            }
+    private static String behavior(String name) throws CommandSyntaxException {
+        if (dev.letitwalkautopilot.data.WalkerBehaviors.exists(name)) {
+            return name.toLowerCase(java.util.Locale.ROOT);
         }
         throw new SimpleCommandExceptionType(Component.literal("Unknown behavior " + name + " (use one of "
-                + String.join(", ", BEHAVIORS) + ")")).create();
+                + String.join(", ", dev.letitwalkautopilot.data.WalkerBehaviors.names()) + ")")).create();
     }
 
-    private static int spawn(CommandContext<CommandSourceStack> ctx, @Nullable BlockPos at, int behavior)
+    private static int spawn(CommandContext<CommandSourceStack> ctx, @Nullable BlockPos at, @Nullable String behavior)
             throws CommandSyntaxException {
         CommandSourceStack source = ctx.getSource();
         String name = StringArgumentType.getString(ctx, "schematic");

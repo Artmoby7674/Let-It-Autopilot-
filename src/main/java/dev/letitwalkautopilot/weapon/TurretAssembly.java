@@ -45,6 +45,23 @@ public final class TurretAssembly {
 
     private static final List<Pending> QUEUE = new ArrayList<>();
 
+    /** How a split went, for the player who asked for it. */
+    enum Result {
+        DONE, NOTHING, ATTACHED, FAILED;
+
+        String key() {
+            return "message.letitwalk_autopilot.swivel." + switch (this) {
+                case DONE -> "assembled";
+                case NOTHING -> "nothing";
+                case ATTACHED -> "attached";
+                case FAILED -> "failed";
+            };
+        }
+    }
+
+    /** How far a turret on the world may reach from its swivel. */
+    private static final int WORLD_REACH = 64;
+
     private TurretAssembly() {
     }
 
@@ -63,7 +80,7 @@ public final class TurretAssembly {
             ServerLevel level = event.getServer().getLevel(p.dimension());
             if (level != null) {
                 try {
-                    split(level, p.pos());
+                    split(level, p.pos(), false);
                 } catch (RuntimeException e) {
                     LetItWalkAutopilot.LOGGER.warn("Could not split the gun swivel at {}", p.pos(), e);
                 }
@@ -71,27 +88,46 @@ public final class TurretAssembly {
         }
     }
 
-    private static void split(ServerLevel level, BlockPos pos) {
+    /**
+     * Splits the swivel at {@code pos} into base and turret. On its own (not {@code manual}) only on a structure; by
+     * hand also on the world, where the base stays in the world and the turret turns against it.
+     */
+    static Result split(ServerLevel level, BlockPos pos, boolean manual) {
         BlockState state = level.getBlockState(pos);
         if (!(state.getBlock() instanceof GunSwivelBlock)
                 || state.getValue(GunSwivelBlock.PART) != GunSwivelBlock.Part.WHOLE) {
-            return;
+            return Result.FAILED;
         }
         SubLevel structure = Sable.HELPER.getContaining(level, pos);
-        if (!(structure instanceof ServerSubLevel)) {
-            return;
+        if (structure != null ? !(structure instanceof ServerSubLevel) : !manual) {
+            return Result.FAILED;
         }
-        if (TurretFold.recentlyFolded(level)) {
-            return;   // a walker is being taken apart: its folded swivels must not split off again (retried later)
+        if (!manual && TurretFold.recentlyFolded(level)) {
+            return Result.FAILED;   // a walker is being taken apart: its folded swivels must not split off again (retried later)
         }
         Direction up = state.getValue(GunSwivelBlock.FACING);
-        Set<BlockPos> turret = gather(level, structure, pos, up);
-        if (turret == null || turret.isEmpty()) {
-            return;   // nothing to turn, or the turret is part of the body
+        if (level.getBlockState(pos.relative(up)).isAir()) {
+            return Result.NOTHING;
         }
-        addRiders(level, structure, pos, turret);
+        BoundingBox3ic box = structure != null ? structure.getPlot().getBoundingBox()
+                : new BoundingBox3i(pos.getX() - WORLD_REACH, pos.getY() - WORLD_REACH, pos.getZ() - WORLD_REACH,
+                        pos.getX() + WORLD_REACH, pos.getY() + WORLD_REACH, pos.getZ() + WORLD_REACH);
+        Set<BlockPos> turret = gather(level, box, pos, up);
+        if (turret == null || turret.isEmpty()) {
+            return Result.ATTACHED;   // the turret is part of the body (or touches the ground)
+        }
+        addRiders(level, box, pos, turret);
+        if (manual) {
+            // Assembled by hand: swivels riding on the turret may split on their own again.
+            for (BlockPos p : turret) {
+                if (level.getBlockEntity(p) instanceof GunSwivelBlockEntity rider && rider.held()) {
+                    rider.setHeld(false);
+                }
+            }
+        }
 
-        int[] limits = level.getBlockEntity(pos) instanceof GunSwivelBlockEntity whole ? whole.limits() : null;
+        GunSwivelBlockEntity was = level.getBlockEntity(pos) instanceof GunSwivelBlockEntity whole ? whole : null;
+        int[] limits = was != null ? was.limits() : null;
         // The head goes with the turret; the base is put back in the structure afterwards.
         BlockState head = state.setValue(GunSwivelBlock.PART, GunSwivelBlock.Part.HEAD);
         level.setBlock(pos, head, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
@@ -101,7 +137,7 @@ public final class TurretAssembly {
         ServerSubLevel part = GlueCarry.assemble(level, pos, blocks, bounds(blocks));
         if (part == null) {
             level.setBlock(pos, state, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
-            return;
+            return Result.FAILED;
         }
         BlockPos headPos = part.getPlot().getCenterBlock();
         level.setBlock(pos, state.setValue(GunSwivelBlock.PART, GunSwivelBlock.Part.BASE), Block.UPDATE_ALL);
@@ -110,14 +146,17 @@ public final class TurretAssembly {
             if (limits != null) {
                 base.setLimits(limits);   // the base is a new block entity: keep the angle limits set before
             }
+            if (was != null) {
+                base.copyBinding(was);   // and the controller it follows, and its front
+            }
         }
         LetItWalkAutopilot.LOGGER.info("Gun swivel at {} turns a turret of {} blocks", pos, turret.size());
+        return Result.DONE;
     }
 
     /** Everything connected to the swivel's top face, or null when that reaches back into the structure. */
-    private static Set<BlockPos> gather(ServerLevel level, SubLevel structure, BlockPos swivel, Direction up) {
+    private static Set<BlockPos> gather(ServerLevel level, BoundingBox3ic box, BlockPos swivel, Direction up) {
         int limit = AutopilotConfig.SPEC.isLoaded() ? AutopilotConfig.MAX_TURRET_BLOCKS.get() : 2048;
-        BoundingBox3ic box = structure.getPlot().getBoundingBox();
         BlockPos start = swivel.relative(up);
         BlockPos below = swivel.relative(up.getOpposite());
         if (level.getBlockState(start).isAir()) {
@@ -165,7 +204,7 @@ public final class TurretAssembly {
      * Swivels standing on the turret go with it, and so does what they carry, even when the turret's glue leaves them
      * out: a turret on a turret must turn with the one below it, not stay on the body.
      */
-    private static void addRiders(ServerLevel level, SubLevel structure, BlockPos swivel, Set<BlockPos> turret) {
+    private static void addRiders(ServerLevel level, BoundingBox3ic box, BlockPos swivel, Set<BlockPos> turret) {
         int limit = AutopilotConfig.SPEC.isLoaded() ? AutopilotConfig.MAX_TURRET_BLOCKS.get() : 2048;
         ArrayDeque<BlockPos> check = new ArrayDeque<>(turret);
         while (!check.isEmpty() && turret.size() < limit) {
@@ -185,7 +224,7 @@ public final class TurretAssembly {
                 }
                 turret.add(n);
                 check.add(n);
-                Set<BlockPos> carried = gather(level, structure, n, up);
+                Set<BlockPos> carried = gather(level, box, n, up);
                 if (carried != null) {
                     for (BlockPos c : carried) {
                         if (!c.equals(swivel) && turret.add(c)) {

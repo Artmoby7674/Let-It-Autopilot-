@@ -1,0 +1,12 @@
+{
+  "hunts": false,
+  "fights_back": false,
+  "fires_guns": false,
+  "aggro_range": 48,
+  "leash": 96,
+  "flee_seconds": 20,
+  "flee_distance": 40,
+  "keep_distance": 1.0,
+  "avoid_players": 0,
+  "home_range": 24
+}

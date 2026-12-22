@@ -181,7 +181,9 @@ public final class PilotWeapons {
                 if (!choice.id().equals(BuiltInRegistries.BLOCK.getKey(level.getBlockState(gun.pos()).getBlock()).toString())) {
                     continue;
                 }
-                WalkerGuns.aim(level, pose, gun.pos(), target);
+                WalkerGuns.aim(level, pose, gun.pos(), dev.letitwalkautopilot.util.Ballistics.aimPoint(
+                        pose.transformPosition(Vec3.atCenterOf(gun.pos())), target,
+                        TurretAim.wariumSpeed(level, gun.pos())));
                 if (!choice.held()) {
                     continue;
                 }

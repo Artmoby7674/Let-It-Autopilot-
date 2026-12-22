@@ -81,6 +81,34 @@ public final class TurretFold {
         }
     }
 
+    /**
+     * Folds one swivel's turret back by hand, turrets standing on it first, and leaves every swivel it folds whole
+     * until it is right-clicked again (so a swivel on a structure does not split off again by itself).
+     */
+    static boolean foldOne(ServerLevel level, GunSwivelBlockEntity base) {
+        ServerSubLevelContainer container = SubLevelContainer.getContainer(level);
+        if (container == null || base.turret() == null) {
+            return false;
+        }
+        SubLevel turret = container.getSubLevel(base.turret());
+        if (turret == null || turret.isRemoved()) {
+            return false;
+        }
+        List<Linked> linked = collect(level, container, List.of(turret));
+        linked.sort((a, b) -> Integer.compare(b.depth(), a.depth()));
+        linked.add(new Linked(base, Sable.HELPER.getContaining(level, base.getBlockPos()), turret, -1));
+        boolean all = true;
+        for (Linked l : linked) {
+            if (fold(level, container, l)) {
+                l.swivel().setHeld(true);
+            } else {
+                l.swivel().unlink();
+                all = false;
+            }
+        }
+        return all;
+    }
+
     /** The structure, plus its walker legs (Let it Walk folds those into it right after this). */
     private static List<SubLevel> bodies(ServerLevel level, ServerSubLevelContainer container, ServerSubLevel structure) {
         List<SubLevel> out = new ArrayList<>();

@@ -149,7 +149,7 @@ public class SwivelLimit extends ScrollValueBehaviour {
         }
 
         /** How far out from the block's middle the boxes float: past the struts, which reach about 17 pixels. */
-        private static final double OUT = 9.6 / 16;
+        static final double OUT = 9.6 / 16;
 
         /** Clicks land on the swivel's side, a little behind the box: compare them across the face only. */
         @Override

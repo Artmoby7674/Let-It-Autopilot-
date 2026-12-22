@@ -1,6 +1,5 @@
 package dev.letitwalkautopilot.client;
 
-import dev.letitwalk.client.PilotInput;
 import dev.letitwalkautopilot.LetItWalkAutopilot;
 import dev.letitwalkautopilot.network.AutopilotNetwork;
 import dev.letitwalkautopilot.network.LockClient;
@@ -22,7 +21,7 @@ import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import org.joml.Vector4f;
 
-/** A red "<  >" on the structure or entity the pilot locked (see PilotLock), while piloting. */
+/** A red "<  >" on the structure or entity the pilot or controller user locked (see PilotLock), while aiming. */
 @EventBusSubscriber(modid = LetItWalkAutopilot.MODID, value = Dist.CLIENT)
 public final class LockMarker {
     private static final String MARK = "<   >";
@@ -37,7 +36,7 @@ public final class LockMarker {
 
     @SubscribeEvent
     public static void onClientTick(ClientTickEvent.Post event) {
-        if (!PilotInput.isActive()) {
+        if (!AimCrosshair.aiming()) {
             LockClient.clear();
         }
     }

@@ -1,0 +1,12 @@
+{
+  "blocks": [
+    "#letitwalk_autopilot:warium/fire_small"
+  ],
+  "size": "small",
+  "range": 64,
+  "pulse_blocks": [
+    "#letitwalk_autopilot:warium/fire_pulse"
+  ],
+  "pulse_gap": 10,
+  "hold": 6
+}

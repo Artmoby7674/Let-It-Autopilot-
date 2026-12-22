@@ -60,10 +60,24 @@ public class CourierAntScreen extends AbstractContainerScreen<CourierAntMenu> {
                 Component.translatable("gui.letitwalk_autopilot.courier_ant.address"));
         name.setBordered(false);
         name.setMaxLength(50);
-        name.setTextColor(0x3D3C48);
+        name.setTextColor(0xFFFFFF);
+        name.setResponder(v -> centreName());
         name.setValue(current);
         name.setHint(Component.translatable("gui.letitwalk_autopilot.courier_ant.hint"));
         addRenderableWidget(name);
+        centreName();
+    }
+
+    /** Keeps the name centred in the title bar: the box is as wide as its text (or hint), around the middle. */
+    private void centreName() {
+        if (name == null) {
+            return;
+        }
+        String shown = name.getValue().isEmpty()
+                ? Component.translatable("gui.letitwalk_autopilot.courier_ant.hint").getString() : name.getValue();
+        int w = Math.min(PANEL_W - 16, font.width(shown) + 6);
+        name.setWidth(w);
+        name.setX(leftPos + PANEL_W / 2 - (w - 6) / 2);
     }
 
     @Override

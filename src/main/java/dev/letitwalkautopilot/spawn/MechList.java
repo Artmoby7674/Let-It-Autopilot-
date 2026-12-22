@@ -28,7 +28,10 @@ import java.util.stream.Stream;
  * ({@code <behavior>_<body>_<size>.nbt}) are added on their own the first time the list is read.
  */
 public final class MechList {
-    public static final String[] BEHAVIORS = {"passive", "aggressive", "cautious", "skittish", "guardian"};
+    /** The behaviors that can be picked (built-in ones first, then datapack ones). */
+    public static List<String> behaviors() {
+        return dev.letitwalkautopilot.data.WalkerBehaviors.names();
+    }
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
 
     /** One schematic's spawn settings. */
@@ -38,7 +41,8 @@ public final class MechList {
         /** Where it was copied from (relative to the game folder), to update it from a newer save; may be empty. */
         public String source = "";
         public boolean enabled = true;
-        public int behavior = 1;
+        /** A behavior name (built in or from a datapack). */
+        public String behavior = "aggressive";
         /** 1 (small, from the start) to 8 (huge, late). */
         public int sizeClass = 1;
         /** How often it is picked compared with others of the same size class (1 = normal). */
@@ -55,7 +59,7 @@ public final class MechList {
         }
 
         public String behaviorName() {
-            return BEHAVIORS[Math.max(0, Math.min(BEHAVIORS.length - 1, behavior))];
+            return behavior == null || behavior.isBlank() ? "aggressive" : behavior;
         }
 
         public MechProfile profile() {
@@ -118,7 +122,7 @@ public final class MechList {
     public static synchronized void save(List<Entry> list) throws IOException {
         JsonObject root = new JsonObject();
         root.addProperty("_help", "Wild mechs. Each entry is a schematic in the schematics folder next to this file. "
-                + "behavior: passive, aggressive, cautious, skittish or guardian. sizeClass: 1 (spawns from the start) "
+                + "behavior: passive, aggressive, cautious, skittish, guardian or one a datapack adds. sizeClass: 1 (spawns from the start) "
                 + "to 8 (needs many mechs defeated). weight: how often it is picked (1 = normal). dimensions / biomes: "
                 + "where it may spawn (empty = anywhere; biomes may be ids or #tags). water: may spawn over oceans "
                 + "and rivers. Easiest to edit in game: Mods > Let It Autopilot > Config.");
@@ -140,38 +144,50 @@ public final class MechList {
         List<Entry> out = new ArrayList<>();
         if (root.has("mechs")) {
             for (JsonElement el : root.getAsJsonArray("mechs")) {
-                JsonObject o = el.getAsJsonObject();
-                String behavior = o.has("behavior") ? o.get("behavior").getAsString() : "aggressive";
-                o.remove("behavior");
-                Entry e = GSON.fromJson(o, Entry.class);
-                if (e == null || e.file == null || e.file.isBlank()) {
-                    continue;
+                Entry e = parseEntry(el.getAsJsonObject(), null);
+                if (e != null) {
+                    out.add(e);
                 }
-                e.behavior = behaviorIndex(behavior);
-                e.sizeClass = Math.max(1, Math.min(8, e.sizeClass));
-                e.weight = Math.max(0, e.weight);
-                if (e.dimensions == null) {
-                    e.dimensions = new ArrayList<>();
-                }
-                if (e.biomes == null) {
-                    e.biomes = new ArrayList<>();
-                }
-                if (e.source == null) {
-                    e.source = "";
-                }
-                out.add(e);
             }
         }
         return out;
     }
 
-    public static int behaviorIndex(String name) {
-        for (int i = 0; i < BEHAVIORS.length; i++) {
-            if (BEHAVIORS[i].equalsIgnoreCase(name.trim())) {
-                return i;
-            }
+    /** One mech's settings from JSON; file overrides the "file" key when given. Null if it names no file. */
+    @org.jetbrains.annotations.Nullable
+    public static Entry parseEntry(JsonObject json, @org.jetbrains.annotations.Nullable String file) {
+        JsonObject o = json.deepCopy();
+        String behavior = o.has("behavior") ? o.get("behavior").getAsString() : "aggressive";
+        o.remove("behavior");
+        Entry e = GSON.fromJson(o, Entry.class);
+        if (e == null) {
+            return null;
         }
-        return 1;
+        if (file != null) {
+            e.file = file;
+        }
+        if (e.file == null || e.file.isBlank()) {
+            return null;
+        }
+        e.behavior = behaviorIndex(behavior);
+        e.sizeClass = Math.max(1, Math.min(8, e.sizeClass));
+        e.weight = Math.max(0, e.weight);
+        if (e.dimensions == null) {
+            e.dimensions = new ArrayList<>();
+        }
+        if (e.biomes == null) {
+            e.biomes = new ArrayList<>();
+        }
+        if (e.source == null) {
+            e.source = "";
+        }
+        return e;
+    }
+
+    /** A behavior name as written in a file: lower case; unknown ones are kept (a datapack may add them later). */
+    public static String behaviorIndex(String name) {
+        String n = name == null ? "" : name.trim().toLowerCase(Locale.ROOT);
+        return n.isEmpty() ? "aggressive" : n;
     }
 
     /** Adds schematics named with the old rules that the list does not have yet. True if any were added. */

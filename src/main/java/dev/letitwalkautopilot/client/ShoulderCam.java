@@ -21,7 +21,7 @@ import java.util.UUID;
 
 /**
  * Two more F5 views, over the shoulder: top left and top right, only while piloting a walker (Pilot Controls, a
- * remote or a panel). F5 then goes first person, behind, top left, top right, in front; on foot it is vanilla's. The camera glides between behind, top left and top right in half a second, easing out.
+ * remote or a panel) or using a controller that has gun swivels bound to it. F5 then goes first person, behind, top left, top right, in front; on foot it is vanilla's. The camera glides between behind, top left and top right in half a second, easing out.
  * While piloting a walker, every third-person view backs off with the walker's size and looks past the walker's own
  * body and turrets instead of stopping against them.
  */
@@ -44,7 +44,7 @@ public final class ShoulderCam {
 
     /** F5 pressed on {@code current}: where to go next. */
     public static CameraType cycle(CameraType current, CameraType vanillaNext) {
-        if (current != CameraType.THIRD_PERSON_BACK || !PilotInput.isActive()) {
+        if (current != CameraType.THIRD_PERSON_BACK || !aiming()) {
             setSide(0, false);
             return vanillaNext;
         }
@@ -66,6 +66,12 @@ public final class ShoulderCam {
         side = next;
     }
 
+    /** Which shoulder view is on: -1 top left, 0 none (behind, first person or in front), 1 top right. */
+    public static int side() {
+        Minecraft mc = Minecraft.getInstance();
+        return mc.options.getCameraType() == CameraType.THIRD_PERSON_BACK && aiming() ? side : 0;
+    }
+
     /** The current sideways position, gliding: -1 left, 0 behind, 1 right. */
     private static float offset() {
         float t = Math.min(1f, (System.currentTimeMillis() - movedAt) / (float) GLIDE_MS);
@@ -81,11 +87,11 @@ public final class ShoulderCam {
     public static Vec3 place(Level level, @Nullable Entity entity, Vec3 eye, Vector3f forwards, Vector3f up,
                              Vector3f left, float vanillaDistance) {
         Minecraft mc = Minecraft.getInstance();
-        if ((mc.options.getCameraType() != CameraType.THIRD_PERSON_BACK || !PilotInput.isActive()) && side != 0) {
+        if ((mc.options.getCameraType() != CameraType.THIRD_PERSON_BACK || !aiming()) && side != 0) {
             setSide(0, false);   // the view was changed some other way
         }
         float s = offset();
-        AutopilotNetwork.GunSightPayload sight = PilotInput.isActive() ? GunSight.current() : null;
+        AutopilotNetwork.GunSightPayload sight = aiming() ? GunSight.current() : null;
         Set<UUID> own = new HashSet<>();
         double distance = vanillaDistance;
         if (sight != null && SubLevelContainer.getContainer(level) instanceof SubLevelContainer container) {
@@ -119,6 +125,11 @@ public final class ShoulderCam {
         Vec3 span = hit.subtract(eye);
         double length = span.length();
         return length <= MARGIN ? eye : eye.add(span.scale((length - MARGIN) / length));
+    }
+
+    /** Piloting a walker, or using a controller that has gun swivels bound to it. */
+    private static boolean aiming() {
+        return PilotInput.isActive() || GunSight.controlling();
     }
 
     private static double size(SubLevel sub) {

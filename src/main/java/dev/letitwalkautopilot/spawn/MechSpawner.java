@@ -97,6 +97,15 @@ public final class MechSpawner {
             - **skittish**: runs away from players who come close, and when shot.
             - **guardian**: stays near where it spawned and walks back if it strays. Runs away when shot.
 
+            Datapacks can change these or add new ones: `data/<namespace>/letitwalk_autopilot/behaviors/<name>.json`
+            (see the mod's own files for every setting). New behaviors show up in the config menu after `/reload`.
+
+            ## Mechs in datapacks
+
+            A datapack can ship wild mechs too: `data/<namespace>/letitwalk_autopilot/mechs/<name>.json` with the same
+            settings as an entry of `mechs.json` (no `file`), and the build next to it as `<name>.nbt`. They spawn
+            along with the ones listed here, and `/autopilot spawn <name>` spawns one.
+
             ## Size classes
 
             The size class is how big and dangerous you consider the mech. Pick it yourself, from 1 (small) to 8 (huge).
@@ -234,7 +243,7 @@ public final class MechSpawner {
             return;
         }
 
-        CompoundTag tag = NbtIo.readCompressed(choice.file(), NbtAccounter.unlimitedHeap());
+        CompoundTag tag = choice.load().get();
         if (isBlueprint(tag)) {
             if (!MechBlueprints.available()) {
                 return;
@@ -373,7 +382,12 @@ public final class MechSpawner {
         return true;
     }
 
-    private record Choice(Path file, MechProfile profile, double weight, MechList.Entry entry) {
+    private record Choice(Loader load, MechProfile profile, double weight, MechList.Entry entry) {
+    }
+
+    /** Reads a mech's build: from its file, or the copy a datapack loaded. */
+    private interface Loader {
+        CompoundTag get() throws IOException;
     }
 
     /**
@@ -394,7 +408,16 @@ public final class MechSpawner {
                 continue;
             }
             // Bigger mechs are rarer.
-            out.add(new Choice(file, e.profile(), e.weight / e.sizeClass, e));
+            out.add(new Choice(() -> NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap()), e.profile(),
+                    e.weight / e.sizeClass, e));
+        }
+        for (dev.letitwalkautopilot.data.DataMechs.DataMech m : dev.letitwalkautopilot.data.DataMechs.all()) {
+            MechList.Entry e = m.entry();
+            if (!e.enabled || e.weight <= 0 || e.sizeClass > maxClass
+                    || !e.dimensions.isEmpty() && e.dimensions.stream().noneMatch(d -> d.trim().equals(dim))) {
+                continue;
+            }
+            out.add(new Choice(() -> m.schematic().copy(), e.profile(), e.weight / e.sizeClass, e));
         }
         return out;
     }
@@ -449,6 +472,11 @@ public final class MechSpawner {
             String name = file.getFileName().toString();
             out.add(name.substring(0, name.length() - 4));
         }
+        for (dev.letitwalkautopilot.data.DataMechs.DataMech m : dev.letitwalkautopilot.data.DataMechs.all()) {
+            if (!out.contains(m.name())) {
+                out.add(m.name());
+            }
+        }
         out.sort(null);
         return out;
     }
@@ -461,7 +489,8 @@ public final class MechSpawner {
      */
     @org.jetbrains.annotations.Nullable
     public static String spawnNamed(ServerLevel level, String name, @org.jetbrains.annotations.Nullable BlockPos at,
-                                    Vec3 from, float yaw, int behavior) throws IOException {
+                                    Vec3 from, float yaw, @org.jetbrains.annotations.Nullable String behavior)
+            throws IOException {
         Path file = null;
         for (Path f : listSchematics()) {
             String n = f.getFileName().toString();
@@ -469,21 +498,24 @@ public final class MechSpawner {
                 file = f;
             }
         }
-        if (file == null) {
-            return "No schematic named " + name + " in config/letitwalk_autopilot/schematics";
+        dev.letitwalkautopilot.data.DataMechs.DataMech dataMech =
+                file == null ? dev.letitwalkautopilot.data.DataMechs.find(name) : null;
+        if (file == null && dataMech == null) {
+            return "No schematic named " + name + " in config/letitwalk_autopilot/schematics or a datapack";
         }
-        // Its settings from the spawn list, else from an old-style name, else an aggressive class 1 mech.
-        MechList.Entry entry = MechList.find(file.getFileName().toString());
+        String fileName = file != null ? file.getFileName().toString() : dataMech.entry().file;
+        // Its settings from the spawn list (or datapack), else from an old-style name, else an aggressive class 1 mech.
+        MechList.Entry entry = file != null ? MechList.find(fileName) : dataMech.entry();
         MechProfile profile = entry != null ? entry.profile()
-                : MechProfile.parse(file.getFileName().toString())
-                        .orElse(new MechProfile(file.getFileName().toString(), 1, false, name, 1));
-        if (behavior >= 0) {
+                : MechProfile.parse(fileName).orElse(new MechProfile(fileName, "aggressive", false, name, 1));
+        if (behavior != null) {
             profile = new MechProfile(profile.fileName(), behavior, profile.hover(), profile.body(), profile.sizeClass());
         }
-        CompoundTag tag = NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap());
+        CompoundTag tag = file != null ? NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap())
+                : dataMech.schematic().copy();
         boolean blueprint = isBlueprint(tag);
         if (blueprint && !MechBlueprints.available()) {
-            return file.getFileName() + " is a Sable Photomancy blueprint, but Sable Photomancy is not installed";
+            return fileName + " is a Sable Photomancy blueprint, but Sable Photomancy is not installed";
         }
         StructureTemplate template = null;
         Vec3i size;
@@ -495,7 +527,7 @@ public final class MechSpawner {
             size = template.getSize();
         }
         if (size.getX() <= 0 || size.getY() <= 0 || size.getZ() <= 0) {
-            return file.getFileName() + " is empty";
+            return fileName + " is empty";
         }
         BlockPos centre;
         if (at != null) {

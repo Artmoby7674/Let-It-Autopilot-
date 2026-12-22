@@ -66,13 +66,10 @@ public class AutopilotBlockEntity extends BlockEntity {
     private static final double FOLLOW_PICK = 64;   // picks a player to follow within this distance
     private static final double LINE_LOOKAHEAD = 48; // furthest straight-line shortcut checked along the route
     private static final int AIM_INTERVAL = 5;
-    private static final double AGGRO_RANGE = 48;   // a wild aggressive mech goes after a player this close...
     private static final double AGGRO_LEASH = 96;   // ...and gives up (the player fled) once they are this far
     private static final double SAFE_MESSAGE_RANGE = 128;
     private static final double SHELL_SEARCH = 48;  // cannon shells move fast: look this far around the mech
     private static final double SHOOTER_SEARCH = 128;
-    private static final int FLEE_TICKS = 400;      // a passive mech runs for 20 seconds after being shot
-    private static final double FLEE_DISTANCE = 40;
     private static final double WANDER_ARRIVE = 2.5;
     private static final double START_ANGLE = 0.35;
     private static final double STOP_ANGLE = 1.0;
@@ -105,7 +102,8 @@ public class AutopilotBlockEntity extends BlockEntity {
     public static final int TRIP_RETURN = 4;   // walking back to where the trip started
 
     private int mode = MODE_OFF;
-    private int behavior = BEHAVIOR_PASSIVE;
+    /** The behavior's name: one of the built-in ones or a datapack's (see WalkerBehaviors). */
+    private String behavior = "passive";
 
     // Runtime only (not saved)
     private BlockPos linkedCore;
@@ -183,8 +181,18 @@ public class AutopilotBlockEntity extends BlockEntity {
         return mode;
     }
 
+    /** The behavior as the HUD's index (the built-in ones; a datapack behavior shows as Passive). */
     public int behavior() {
+        return Math.max(0, dev.letitwalkautopilot.data.WalkerBehaviors.BUILT_IN.indexOf(behavior));
+    }
+
+    public String behaviorName() {
         return behavior;
+    }
+
+    /** What the behavior does (its data file's values). */
+    private dev.letitwalkautopilot.data.WalkerBehaviors.Behavior traits() {
+        return dev.letitwalkautopilot.data.WalkerBehaviors.get(behavior);
     }
 
     /** Whether this autopilot is in Weapons Control: the pilot drives and locks targets for the guns. */
@@ -199,8 +207,15 @@ public class AutopilotBlockEntity extends BlockEntity {
 
     /** Called from the network handler after the server checked the player and distance. */
     public void applyConfig(int newMode, int newBehavior) {
+        applyConfig(newMode, dev.letitwalkautopilot.data.WalkerBehaviors.BUILT_IN.get(
+                Mth.clamp(newBehavior, BEHAVIOR_PASSIVE, BEHAVIOR_GUARDIAN)));
+    }
+
+    /** Sets the mode and a behavior by name (wild mechs may use datapack behaviors). */
+    public void applyConfig(int newMode, String newBehavior) {
         this.mode = Mth.clamp(newMode, MODE_OFF, MODE_GUARD);
-        this.behavior = Mth.clamp(newBehavior, BEHAVIOR_PASSIVE, BEHAVIOR_GUARDIAN);
+        this.behavior = newBehavior == null || newBehavior.isBlank() ? "passive"
+                : newBehavior.toLowerCase(java.util.Locale.ROOT);
         this.wanderPoint = null;
         this.followed = null;      // a new setting picks the nearest player again
         if (idleMode() && level instanceof ServerLevel serverLevel) {
@@ -313,7 +328,7 @@ public class AutopilotBlockEntity extends BlockEntity {
             if (!onTrip) {
                 checkIncomingFire(level, sub, mech);
             }
-            if (behavior == BEHAVIOR_AGGRESSIVE && !onTrip) {
+            if (traits().hunts() && !onTrip) {
                 updateChase(level, mech);
             }
         } else if (!onTrip) {
@@ -326,8 +341,8 @@ public class AutopilotBlockEntity extends BlockEntity {
             // Shot at: run straight away from where the shots came from.
             fleeTicks--;
             Vec3 away = Steering.horizontal(new Vec3(mech.x - fleeFrom.x, 0, mech.z - fleeFrom.z));
-            target = mech.add(away.scale(FLEE_DISTANCE));
-        } else if (!wild && behavior == BEHAVIOR_AGGRESSIVE
+            target = mech.add(away.scale(traits().fleeDistance()));
+        } else if (!wild && traits().fightsBack()
                 && (mode == MODE_FOLLOW || mode == MODE_WANDER) && WalkerGuns.inFight(level, sub)) {
             // In a fight: walk after the foe while it is out of reach, otherwise stand and shoot.
             target = WalkerGuns.pursuit(level, sub);
@@ -387,7 +402,7 @@ public class AutopilotBlockEntity extends BlockEntity {
         double stopDistance = onTrip ? TRIP_ARRIVE * 0.5
                 : activeMode() == MODE_WANDER
                 ? wanderArrive(size)
-                : size / 3.0 * (behavior == BEHAVIOR_CAUTIOUS || behavior == BEHAVIOR_SKITTISH ? 1.5 : 1.0);
+                : size / 3.0 * traits().keepDistance();
         Vec3 aim = waypoint != null ? waypoint : target;
         Vec3 toTarget = Steering.horizontal(new Vec3(aim.x - mech.x, 0, aim.z - mech.z));
         double dist = new Vec3(target.x - mech.x, 0, target.z - mech.z).length();
@@ -949,7 +964,7 @@ public class AutopilotBlockEntity extends BlockEntity {
             } else if (Math.hypot(them.x - mech.x, them.z - mech.z) > chaseLeash) {
                 chasing = false;
                 chasedWalker = null;
-                chaseLeash = AGGRO_LEASH;
+                chaseLeash = traits().leash();
                 MechWorldData.get(level.getServer()).fled();
             }
             return;
@@ -963,13 +978,13 @@ public class AutopilotBlockEntity extends BlockEntity {
             } else if (Math.hypot(target.getX() - mech.x, target.getZ() - mech.z) > chaseLeash) {
                 chasing = false;
                 followed = null;
-                chaseLeash = AGGRO_LEASH;
+                chaseLeash = traits().leash();
                 MechWorldData.get(level.getServer()).fled();
             }
             return;
         }
         ServerPlayer best = null;
-        double bestDist = AGGRO_RANGE;
+        double bestDist = traits().aggroRange();
         for (ServerPlayer p : level.players()) {
             if (p.isSpectator() || p.isCreative() || !p.isAlive()) {
                 continue;
@@ -989,9 +1004,9 @@ public class AutopilotBlockEntity extends BlockEntity {
     }
 
     /**
-     * Create Big Cannons shells (and autocannon rounds) inside the mech, or about to pass through it this tick, mean
+     * Projectiles in the walker_projectiles tag inside the mech, or about to pass through it this tick, mean
      * it is being shot at. A wild aggressive mech goes after the shooter; any other wild mech runs away.
-     * Detected by looking for the shells, so it needs no Create Big Cannons code and does nothing without that mod.
+     * Detected by looking for the shells, so it needs no code from the gun mods.
      */
     private void checkIncomingFire(ServerLevel level, SubLevel sub, Vec3 mech) {
         if (shotCooldown > 0) {
@@ -1015,42 +1030,42 @@ public class AutopilotBlockEntity extends BlockEntity {
         }
     }
 
-    private static boolean isCannonShell(Entity e) {
-        String name = e.getClass().getName();
-        if (name.startsWith("rbasamoyai.createbigcannons.")) {
-            return true;
-        }
-        // WariumCE bullets, shells, rockets and missiles (not its muzzle flashes, smoke and other effects).
-        return name.startsWith("com.wariumce.entity.") && !WARIUM_EFFECT.matcher(name).find();
-    }
+    /**
+     * Entity types a walker notices being shot with: the entity type tag letitwalk_autopilot:walker_projectiles
+     * (Create Big Cannons shells and WariumCE bullets, shells, rockets and missiles by default; datapacks add more).
+     */
+    public static final net.minecraft.tags.TagKey<net.minecraft.world.entity.EntityType<?>> WALKER_PROJECTILES =
+            net.minecraft.tags.TagKey.create(net.minecraft.core.registries.Registries.ENTITY_TYPE,
+                    net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("letitwalk_autopilot", "walker_projectiles"));
 
-    private static final java.util.regex.Pattern WARIUM_EFFECT = java.util.regex.Pattern.compile(
-            "MuzzleFlash|ClientEffect|Bypass|Exhaust|(?<!HV)Particle|Debris|Ember|Detector|Marker|ThermalRad|Cloud|Splash|Smoke|Flare|Chaff|Beam");
+    private static boolean isCannonShell(Entity e) {
+        return e.getType().is(WALKER_PROJECTILES);
+    }
 
     private void onShot(ServerLevel level, Vec3 mech, Projectile shell, SubLevel sub) {
         java.util.UUID attacker = WalkerGuns.shooter(level, shell, sub);
         if (!wild) {
-            if (attacker != null && behavior == BEHAVIOR_AGGRESSIVE) {
+            if (attacker != null && traits().fightsBack()) {
                 WalkerGuns.provoke(level, sub, attacker);
             }
             return;
         }
         if (attacker != null) {
             Vec3 them = WalkerGuns.walkerCentre(level, attacker);
-            if (behavior == BEHAVIOR_AGGRESSIVE) {
+            if (traits().fightsBack()) {
                 // Shot by a walker: go after that walker and fight it.
                 WalkerGuns.provoke(level, sub, attacker);
                 chasing = true;
                 chasedWalker = attacker;
                 followed = null;
-                chaseLeash = Math.max(AGGRO_LEASH,
+                chaseLeash = Math.max(traits().leash(),
                         them == null ? 0 : Math.hypot(them.x - mech.x, them.z - mech.z) + 32);
                 route = null;
                 return;
             }
             if (them != null) {
                 fleeFrom = them;
-                fleeTicks = FLEE_TICKS;
+                fleeTicks = traits().fleeTicks();
                 wanderPoint = null;
                 pauseTicks = 0;
                 route = null;
@@ -1064,19 +1079,19 @@ public class AutopilotBlockEntity extends BlockEntity {
         }
         Vec3 source = shooter != null ? shooter.position()
                 : shell.position().subtract(shell.getDeltaMovement().normalize().scale(32));
-        if (behavior == BEHAVIOR_AGGRESSIVE) {
+        if (traits().fightsBack()) {
             if (shooter != null && !shooter.isCreative() && !shooter.isSpectator()) {
                 chasing = true;
                 chasedWalker = null;
                 followed = shooter.getUUID();
                 // Shot from far away: chase from there, and only count a flight once they get well beyond it.
-                chaseLeash = Math.max(AGGRO_LEASH,
+                chaseLeash = Math.max(traits().leash(),
                         Math.hypot(shooter.getX() - mech.x, shooter.getZ() - mech.z) + 32);
                 route = null;
             }
         } else {
             fleeFrom = source;
-            fleeTicks = FLEE_TICKS;
+            fleeTicks = traits().fleeTicks();
             wanderPoint = null;
             pauseTicks = 0;
             route = null;
@@ -1152,7 +1167,8 @@ public class AutopilotBlockEntity extends BlockEntity {
                 }
                 Vec3 p = player.position();
                 double size = Math.max(2.0, Steering.size(sub));
-                if (behavior == BEHAVIOR_SKITTISH && p.distanceTo(mech) < Math.max(8, size)) {
+                double avoid = traits().avoidPlayers();
+                if (avoid > 0 && p.distanceTo(mech) < Math.max(avoid, size)) {
                     // Flee: aim the other way.
                     Vec3 away = mech.subtract(p);
                     return mech.add(away.normalize().scale(Math.max(12, size * 2)));
@@ -1168,8 +1184,9 @@ public class AutopilotBlockEntity extends BlockEntity {
                 // Everything scales with the mech's size, so a big mech takes long strides between fewer stops
                 // instead of shuffling a few blocks and turning on the spot.
                 double size = Math.max(2.0, Steering.size(sub));
-                if (behavior == BEHAVIOR_GUARDIAN && homePoint != null
-                        && Math.hypot(mech.x - homePoint.x, mech.z - homePoint.z) > Math.max(24, size * 4)) {
+                double home = traits().homeRange();
+                if (home > 0 && homePoint != null
+                        && Math.hypot(mech.x - homePoint.x, mech.z - homePoint.z) > Math.max(home, size * 4)) {
                     return homePoint;
                 }
                 if (wanderPoint != null && (wanderTimer-- <= 0
@@ -1179,9 +1196,9 @@ public class AutopilotBlockEntity extends BlockEntity {
                     return null;
                 }
                 if (wanderPoint == null) {
-                    Vec3 centre = behavior == BEHAVIOR_GUARDIAN && homePoint != null ? homePoint : mech;
+                    Vec3 centre = home > 0 && homePoint != null ? homePoint : mech;
                     double angle = level.random.nextDouble() * Math.PI * 2;
-                    double radius = behavior == BEHAVIOR_GUARDIAN
+                    double radius = home > 0
                             ? Math.max(4, size) * (1 + level.random.nextDouble())          // 1-2 sizes from home
                             : Math.max(8, size * 2) * (1 + level.random.nextDouble() * 0.75); // 2-3.5 sizes away
                     wanderPoint = centre.add(Math.cos(angle) * radius, 0, Math.sin(angle) * radius);
@@ -1249,7 +1266,7 @@ public class AutopilotBlockEntity extends BlockEntity {
      */
     private void tickGuns(ServerLevel level) {
         boolean guard = mode == MODE_GUARD && !wild;
-        if (mode == MODE_WEAPONS || behavior != BEHAVIOR_AGGRESSIVE && !guard) {
+        if (mode == MODE_WEAPONS || !traits().firesGuns() && !guard) {
             return;
         }
         if (linkedCore == null || !isCore(level, linkedCore)) {
@@ -1333,7 +1350,8 @@ public class AutopilotBlockEntity extends BlockEntity {
     protected void saveAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.saveAdditional(tag, registries);
         tag.putInt("Mode", mode);
-        tag.putInt("Behavior", behavior);
+        tag.putInt("Behavior", behavior());
+        tag.putString("BehaviorName", behavior);
         if (!playerId.isEmpty()) {
             tag.put("PlayerId", playerId.save(registries));
         }
@@ -1359,7 +1377,9 @@ public class AutopilotBlockEntity extends BlockEntity {
     protected void loadAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.loadAdditional(tag, registries);
         mode = tag.getInt("Mode");
-        behavior = tag.getInt("Behavior");
+        behavior = tag.contains("BehaviorName") ? tag.getString("BehaviorName")
+                : dev.letitwalkautopilot.data.WalkerBehaviors.BUILT_IN.get(
+                        Mth.clamp(tag.getInt("Behavior"), BEHAVIOR_PASSIVE, BEHAVIOR_GUARDIAN));
         if (tag.getBoolean("GunOverride") && mode == MODE_OFF) {
             mode = MODE_WEAPONS;   // saved before Weapons Control replaced the Gun Override switch
         }

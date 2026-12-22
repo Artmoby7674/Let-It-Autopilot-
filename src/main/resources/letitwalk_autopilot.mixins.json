@@ -35,6 +35,7 @@
     "CreativeScreenAccessor",
     "ItemPickerMenuAccessor",
     "CreativeTabSectionMixin",
-    "LegJointRendererAxisMixin"
+    "LegJointRendererAxisMixin",
+    "SableCameraUnlockMixin"
   ]
 }

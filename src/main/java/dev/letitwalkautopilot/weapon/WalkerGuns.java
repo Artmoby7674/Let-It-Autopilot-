@@ -55,33 +55,23 @@ import java.util.UUID;
  * still tracks a target a little; gun swivels turn the turrets towards the target too (see {@link TurretAim}).
  */
 public final class WalkerGuns {
-    static final TagKey<Block> SMALL = tag("warium/fire_small");
-    static final TagKey<Block> MEDIUM = tag("warium/fire_medium");
-    static final TagKey<Block> LARGE = tag("warium/fire_large");
-    /** Guns fired by a redstone pulse (cannons, rocket pods) rather than by holding a signal. */
-    static final TagKey<Block> PULSE = tag("warium/fire_pulse");
 
     private static final int TIER_SMALL = 1;
     private static final int TIER_MEDIUM = 2;
     private static final int TIER_LARGE = 3;
-    /** Range of each gun size, in blocks (index = tier). */
-    private static final double[] RANGE = {0, 64, 96, 160};
     /** A target walker counts as "clearly smaller" below this share of this walker's size. */
     private static final double SMALLER = 0.6;
     /** Furthest a gun turns its aim off its facing: tan of about 40 degrees. */
     private static final double CONE = 0.84;
     private static final double MAX_PITCH = 2.5;
-    /** How long a held trigger lasts (the guns are serviced every few ticks). */
-    private static final int HOLD = 6;
-    /** Least time between two pulses to the same cannon. */
-    private static final int PULSE_GAP = 10;
     private static final int SCAN_INTERVAL = 200;
     private static final int TARGET_TTL = 10;
     private static final int WILD_TTL = 40;
     /** Longest a shell is followed when checking a shot (10 seconds). */
     private static final int SHOT_TICKS = 200;
 
-    record Gun(BlockPos pos, int tier, boolean pulse) {
+    /** A gun and its settings from its weapon profile (data/.../letitwalk_autopilot/weapons). */
+    record Gun(BlockPos pos, int tier, boolean pulse, double range, int pulseGap, int hold) {
     }
 
     private record Scan(long time, List<Gun> guns) {
@@ -196,7 +186,7 @@ public final class WalkerGuns {
     }
 
     static boolean inRange(Pose3dc pose, Gun gun, Vec3 target) {
-        return target.distanceTo(pose.transformPosition(Vec3.atCenterOf(gun.pos()))) <= RANGE[gun.tier()];
+        return target.distanceTo(pose.transformPosition(Vec3.atCenterOf(gun.pos()))) <= gun.range();
     }
 
     /** Where the guns of the walker {@code any} belongs to are aimed now, or null when it has no target. */
@@ -224,7 +214,8 @@ public final class WalkerGuns {
     @Nullable
     private static Target targetForWild(ServerLevel level, Vec3 centre, double size) {
         ServerPlayer best = null;
-        double bestDist = RANGE[TIER_LARGE] * RANGE[TIER_LARGE];
+        double bestDist = dev.letitwalkautopilot.data.WeaponProfiles.maxRange()
+                * dev.letitwalkautopilot.data.WeaponProfiles.maxRange();
         for (ServerPlayer player : level.players()) {
             if (!player.isAlive() || player.isSpectator() || player.isCreative()) {
                 continue;
@@ -382,11 +373,11 @@ public final class WalkerGuns {
         double reach = 0;
         for (SubLevel part : WariumCompat.parts(level, root)) {
             for (Gun gun : guns(level, part)) {
-                reach = Math.max(reach, RANGE[gun.tier()]);
+                reach = Math.max(reach, gun.range());
             }
         }
         if (reach <= 0) {
-            reach = RANGE[TIER_SMALL];
+            reach = dev.letitwalkautopilot.data.WeaponProfiles.range(TIER_SMALL);
         }
         double flat = Math.hypot(them.x - us.x, them.z - us.z);
         return flat > reach * PURSUE_STOP ? them : null;
@@ -405,7 +396,8 @@ public final class WalkerGuns {
     @Nullable
     private static Target targetForOwned(ServerLevel level, SubLevel root, Vec3 centre, double size, long now) {
         Wild bestWild = null;
-        double bestDist = RANGE[TIER_LARGE] * RANGE[TIER_LARGE];
+        double bestDist = dev.letitwalkautopilot.data.WeaponProfiles.maxRange()
+                * dev.letitwalkautopilot.data.WeaponProfiles.maxRange();
         for (Iterator<Wild> it = WILD.values().iterator(); it.hasNext(); ) {
             Wild w = it.next();
             if (w.level().getGameTime() - w.time() > WILD_TTL) {
@@ -432,7 +424,7 @@ public final class WalkerGuns {
                 return walkerTarget(centre(them), Math.max(2.0, Steering.size(them)), size, foe.walker());
             }
         }
-        double r = RANGE[TIER_SMALL];
+        double r = dev.letitwalkautopilot.data.WeaponProfiles.range(TIER_SMALL);
         Mob bestMob = null;
         bestDist = r * r;
         for (Mob mob : level.getEntitiesOfClass(Mob.class, new AABB(centre, centre).inflate(r),
@@ -448,7 +440,7 @@ public final class WalkerGuns {
 
     private static Target entityTarget(LivingEntity entity, Vec3 from) {
         Vec3 point = entity.getBoundingBox().getCenter();
-        return point.distanceTo(from) <= RANGE[TIER_SMALL] + 8 ? new Target(point, TIER_SMALL, null, entity)
+        return point.distanceTo(from) <= dev.letitwalkautopilot.data.WeaponProfiles.range(TIER_SMALL) + 8 ? new Target(point, TIER_SMALL, null, entity)
                 : new Target(point, 0, null, entity);   // out of small-gun range: aim, but nothing may fire yet
     }
 
@@ -467,7 +459,7 @@ public final class WalkerGuns {
     private static void aimAndFire(ServerLevel level, SubLevel body, SubLevel part, Pose3dc pose, Gun gun,
                                    Target target, Set<UUID> own, long now) {
         Vec3 from = pose.transformPosition(Vec3.atCenterOf(gun.pos()));
-        if (target.point().distanceTo(from) > RANGE[gun.tier()]) {
+        if (target.point().distanceTo(from) > gun.range()) {
             return;
         }
         if (aimAt(level, pose, gun.pos(), target.point()) && clearShot(level, body, part, pose, gun, target, own)) {
@@ -505,7 +497,7 @@ public final class WalkerGuns {
         }
         Vec3 from = pose.transformPosition(TurretAim.clearOf(level, gun.pos(), local));
         Vec3 dir = pose.transformNormal(local).normalize();
-        return hits(level, from, dir, TurretAim.wariumSpeed(level, gun.pos()), RANGE[gun.tier()] + 32, own, target);
+        return hits(level, from, dir, TurretAim.wariumSpeed(level, gun.pos()), gun.range() + 32, own, target);
     }
 
     /** Follows a shell (each tick: move, lose 1% of its speed, fall 0.05; no known speed: a straight line). */
@@ -636,11 +628,11 @@ public final class WalkerGuns {
         return onTarget;
     }
 
-    /** Fires a gun: a pulse for cannons and rocket pods (at most every PULSE_GAP ticks), a held signal for the rest. */
+    /** Fires a gun: a pulse for cannons and rocket pods (at most every pulse gap), a held signal for the rest. */
     static void fire(ServerLevel level, Gun gun, long now) {
         if (gun.pulse()) {
             Long last = PULSED.get(gun.pos());
-            if (last != null && now - last < PULSE_GAP && now >= last) {
+            if (last != null && now - last < gun.pulseGap() && now >= last) {
                 return;
             }
             PULSED.put(gun.pos(), now);
@@ -648,11 +640,11 @@ public final class WalkerGuns {
             level.neighborChanged(gun.pos(), level.getBlockState(gun.pos()).getBlock(), gun.pos());
             GunTrigger.release(level, gun.pos());
         } else {
-            GunTrigger.hold(level, gun.pos(), now + HOLD);
+            GunTrigger.hold(level, gun.pos(), now + gun.hold());
         }
     }
 
-    /** The Warium guns on a structure, by size, looked for again every few seconds. */
+    /** The guns (blocks with a weapon profile) on a structure, by size, looked for again every few seconds. */
     static List<Gun> guns(ServerLevel level, SubLevel part) {
         long now = level.getGameTime();
         Scan scan = GUNS.get(part.getUniqueId());
@@ -660,7 +652,7 @@ public final class WalkerGuns {
             return scan.guns();
         }
         List<Gun> found = new ArrayList<>();
-        if (WariumCompat.present()) {
+        if (dev.letitwalkautopilot.data.WeaponProfiles.any()) {
             BoundingBox3ic box = part.getPlot().getBoundingBox();
             for (BlockPos p : BlockPos.betweenClosed(box.minX(), box.minY(), box.minZ(), box.maxX(), box.maxY(),
                     box.maxZ())) {
@@ -668,9 +660,10 @@ public final class WalkerGuns {
                 if (state.isAir()) {
                     continue;
                 }
-                int tier = state.is(LARGE) ? TIER_LARGE : state.is(MEDIUM) ? TIER_MEDIUM : state.is(SMALL) ? TIER_SMALL : 0;
-                if (tier > 0) {
-                    found.add(new Gun(p.immutable(), tier, state.is(PULSE)));
+                var profile = dev.letitwalkautopilot.data.WeaponProfiles.of(state);
+                if (profile != null) {
+                    found.add(new Gun(p.immutable(), profile.tier(), profile.pulseBlocks().test(state), profile.range(),
+                            profile.pulseGap(), profile.hold()));
                 }
             }
         }

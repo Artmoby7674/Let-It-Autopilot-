@@ -1,0 +1,8 @@
+{
+  "values": [
+    {"id": "create:lectern_controller", "required": false},
+    {"id": "simulated:linked_typewriter", "required": false},
+    {"id": "drivebysable:cable_typewriter_hub", "required": false},
+    {"id": "drivebysable:handheld_typewriter_lectern", "required": false}
+  ]
+}

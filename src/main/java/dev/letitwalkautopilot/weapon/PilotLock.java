@@ -32,8 +32,8 @@ import java.util.UUID;
  * A pilot's target lock (also a controller user's: right click while using a controller with gun swivels, keyed by
  * the user's own id; see SwivelControl). With the autopilot in Weapons Control and a weapon kind selected, left click locks onto the structure or
  * entity under the pilot's look (clicking the ground or the sky lets go). The walker's swivels turn to it, the
- * selected kind fires at it on its own, and WariumCE radar and strike spear missiles launched from the walker fly to
- * it. The lock goes when its target does, when it gets too far, or when nobody has piloted the walker for a while.
+ * selected kind fires at it on its own, and WariumCE radar and strike spear missiles, IR missiles and seeker spears
+ * launched from the walker (or from a vehicle whose swivels the user aims) fly to it. The lock goes when its target does, when it gets too far, or when nobody has piloted the walker for a while.
  */
 @EventBusSubscriber(modid = "letitwalk_autopilot")
 public final class PilotLock {
@@ -99,6 +99,39 @@ public final class PilotLock {
         return body == null ? null : WariumCompat.root(level, body).getUniqueId();
     }
 
+    private static boolean ssrdLooked;
+    @Nullable
+    private static java.lang.reflect.Field ssrdRange;
+
+    /**
+     * How far structures can be locked, in blocks: the usual reach, or with Separate Sable Render Distance (which
+     * sends structures to players far past the view distance, drawn over Distant Horizons' terrain) as far as it
+     * sends them.
+     */
+    static double reach() {
+        if (!ssrdLooked) {
+            ssrdLooked = true;
+            if (net.neoforged.fml.ModList.get().isLoaded("ssrd")) {
+                try {
+                    ssrdRange = Class.forName("net.ranold.ssrd.Config").getField("physicsTrackingRange");
+                } catch (ReflectiveOperationException | RuntimeException e) {
+                    dev.letitwalkautopilot.LetItWalkAutopilot.LOGGER.warn("Separate Sable Render Distance found, but not its range: far locks keep the usual reach");
+                }
+            }
+        }
+        if (ssrdRange != null) {
+            try {
+                double range = ssrdRange.getDouble(null);
+                if (Double.isFinite(range)) {
+                    return Math.max(REACH, Math.min(range, 16384));
+                }
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                ssrdRange = null;
+            }
+        }
+        return REACH;
+    }
+
     /** The locked point for the walker whose root structure is {@code root}, or null. */
     @Nullable
     static Vec3 point(UUID root) {
@@ -157,9 +190,14 @@ public final class PilotLock {
         if (aimed != null && aimed.distanceToSqr(eye) > 1.0e-4) {
             dir = aimed.subtract(eye).normalize();
         }
-        Vec3 end = eye.add(dir.scale(REACH));
+        double far = reach();
+        Vec3 end = eye.add(dir.scale(far));
         SightRay.Hit block = SightRay.hit(level, eye, end, pilot, own, SubLevel::logicalPose);
-        double reach = block == null ? REACH : block.world().distanceTo(eye);
+        if (block != null && block.sub() == null && block.world().distanceTo(eye) > REACH) {
+            block = null;   // past the usual reach only structures lock, not the ground
+        }
+        // Creatures lock within the usual reach; structures as far as they are sent to players.
+        double reach = Math.min(REACH, block == null ? far : block.world().distanceTo(eye));
         Vec3 stop = eye.add(dir.scale(reach));
         EntityHitResult entityHit = ProjectileUtil.getEntityHitResult(level, pilot, eye, stop,
                 new AABB(eye, stop).inflate(1.0), e -> e.isAlive() && e.isPickable() && !e.isSpectator()
@@ -167,7 +205,12 @@ public final class PilotLock {
         Lock lock = null;
         long now = level.getGameTime();
         if (entityHit != null) {
-            lock = new Lock(level, entityHit.getEntity().getUUID(), null, Vec3.ZERO, pilot.getUUID(), now);
+            // Big multi-part mobs (the ender dragon) are hit by one of their parts: lock the whole mob.
+            Entity hitEntity = entityHit.getEntity();
+            if (hitEntity instanceof net.neoforged.neoforge.entity.PartEntity<?> part && part.getParent() != null) {
+                hitEntity = part.getParent();
+            }
+            lock = new Lock(level, hitEntity.getUUID(), null, Vec3.ZERO, pilot.getUUID(), now);
         } else if (block != null && block.sub() != null && !own.contains(block.sub().getUniqueId())) {
             UUID hitRoot = WariumCompat.root(level, block.sub()).getUniqueId();
             if (!hitRoot.equals(root) && !own.contains(hitRoot)) {
@@ -230,10 +273,26 @@ public final class PilotLock {
         if (sub == null) {
             return null;
         }
-        SubLevel root = WariumCompat.root(level, sub);
+        return guidanceFor(level, WariumCompat.root(level, sub));
+    }
+
+    /**
+     * Where a missile launched from the vehicle whose root structure is {@code root} should fly: its pilot's lock,
+     * else the lock of whoever aims a gun swivel on it from a controller, else what its autopilot is shooting at.
+     * {point, velocity per tick}, or null when it has nothing to fly to.
+     */
+    @Nullable
+    public static Vec3[] guidanceFor(ServerLevel level, SubLevel root) {
         Vec3 point = point(root.getUniqueId());
         if (point != null) {
             return new Vec3[]{point, velocity(root.getUniqueId())};
+        }
+        UUID user = SwivelControl.lockedUserOn(level, root);
+        if (user != null) {
+            Vec3 at = point(user);
+            if (at != null) {
+                return new Vec3[]{at, velocity(user)};
+            }
         }
         Vec3 auto = WalkerGuns.target(level, root);
         return auto == null ? null : new Vec3[]{auto, Vec3.ZERO};
@@ -286,7 +345,8 @@ public final class PilotLock {
             Vec3 before = lock.point;
             lock.point = resolve(lock);
             ServerPlayer pilot = lock.level.getServer().getPlayerList().getPlayer(lock.pilot);
-            boolean far = lock.point != null && pilot != null && lock.point.distanceTo(pilot.position()) > REACH * 1.5;
+            boolean far = lock.point != null && pilot != null
+                    && lock.point.distanceTo(pilot.position()) > (lock.entity != null ? REACH : reach()) * 1.5;
             if (lock.point == null || far || now - lock.pilotSeen > PILOT_GRACE) {
                 it.remove();
                 if (pilot != null) {

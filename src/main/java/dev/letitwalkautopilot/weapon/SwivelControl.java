@@ -255,6 +255,54 @@ public final class SwivelControl {
                 || dev.letitwalkautopilot.compat.WalkerOwners.friends(level.getServer(), owner, user.getUUID());
     }
 
+    /**
+     * Whoever aims a gun swivel standing on the vehicle whose root structure is {@code root} (or on its turrets) from
+     * a controller and holds a lock; null if nobody does.
+     */
+    @Nullable
+    static UUID lockedUserOn(ServerLevel level, SubLevel root) {
+        SubLevelContainer container = SubLevelContainer.getContainer(level);
+        for (GunSwivelBlockEntity s : List.copyOf(GunSwivelBlockEntity.LOADED)) {
+            if (s.controller() == null || s.isRemoved() || s.getLevel() != level
+                    || !level.dimension().location().toString().equals(s.controllerDim())) {
+                continue;
+            }
+            SubLevel on = Sable.HELPER.getContaining(level, s.getBlockPos());
+            if (on == null && container != null && s.turret() != null) {
+                on = container.getSubLevel(s.turret());   // a turret standing on the world is its own vehicle
+            }
+            if (on == null || !WariumCompat.root(level, on).getUniqueId().equals(root.getUniqueId())) {
+                continue;
+            }
+            ServerPlayer user = user(level, s.controller());
+            if (user != null && follows(level, s, user) && PilotLock.point(user.getUUID()) != null) {
+                return user.getUUID();
+            }
+        }
+        return null;
+    }
+
+    /** The root structures of the vehicles whose gun swivels {@code player} aims from a controller. */
+    static Set<UUID> rootsAimedBy(ServerLevel level, ServerPlayer player) {
+        Set<UUID> out = new HashSet<>();
+        SubLevelContainer container = SubLevelContainer.getContainer(level);
+        for (GunSwivelBlockEntity s : List.copyOf(GunSwivelBlockEntity.LOADED)) {
+            if (s.controller() == null || s.isRemoved() || s.getLevel() != level
+                    || !level.dimension().location().toString().equals(s.controllerDim())
+                    || user(level, s.controller()) != player) {
+                continue;
+            }
+            SubLevel on = Sable.HELPER.getContaining(level, s.getBlockPos());
+            if (on == null && container != null && s.turret() != null) {
+                on = container.getSubLevel(s.turret());
+            }
+            if (on != null) {
+                out.add(WariumCompat.root(level, on).getUniqueId());
+            }
+        }
+        return out;
+    }
+
     /** The player using the controller at {@code pos}, or null. */
     @Nullable
     static ServerPlayer user(ServerLevel level, BlockPos pos) {

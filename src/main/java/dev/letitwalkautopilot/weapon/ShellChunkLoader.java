@@ -72,7 +72,7 @@ public final class ShellChunkLoader {
             SHELLS.clear();
             return;
         }
-        double max = AutopilotConfig.SPEC.isLoaded() ? AutopilotConfig.SHELL_MAX_DISTANCE.get() : 2048;
+        double max = AutopilotConfig.SPEC.isLoaded() ? AutopilotConfig.SHELL_MAX_DISTANCE.get() : 2560;
         for (Map.Entry<Entity, Vec3> entry : new ArrayList<>(SHELLS.entrySet())) {
             Entity shell = entry.getKey();
             if (shell.isRemoved() || !(shell.level() instanceof ServerLevel level)) {

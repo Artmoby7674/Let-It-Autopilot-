@@ -59,6 +59,8 @@ public final class WariumCompat {
     static final TagKey<Block> LIGHT = tag("warium/light");
     static final TagKey<Block> HEAVY = tag("warium/heavy");
     static final TagKey<Block> MISSILE = tag("warium/missile");
+    /** Missile hardpoints, empty or loaded (each loaded one is its own block): they set which way a turret faces. */
+    static final TagKey<Block> HARDPOINT = tag("warium/hardpoint");
     /** Guns that take a whole ammo box and must have the spent one taken out first. */
     static final TagKey<Block> BOX_FED = tag("warium/box_fed");
     /** Warium's loaders (battle cannon autoloader, artillery autoloader, charge loader), and what each one takes. */

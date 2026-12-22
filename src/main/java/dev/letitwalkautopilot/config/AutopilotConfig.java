@@ -131,7 +131,7 @@ public final class AutopilotConfig {
                 .define("shellChunkLoading", true);
         SHELL_MAX_DISTANCE = b.comment("How far (blocks, from where it was fired) a shell may keep chunks loaded. Past this it",
                         "stops at the edge of loaded terrain as usual.")
-                .defineInRange("shellMaxDistance", 2048, 16, 65536);
+                .defineInRange("shellMaxDistance", 2560, 16, 65536);
         b.pop();
 
         b.push("courier_ant");

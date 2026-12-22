@@ -1,14 +1,72 @@
 {
   "values": [
-    {"id": "wariumce:tank_fire_projectile", "required": false},
-    {"id": "wariumce:large_ap_fire", "required": false},
-    {"id": "wariumce:large_heat_fire", "required": false},
-    {"id": "wariumce:large_solid_projectile", "required": false},
-    {"id": "wariumce:large_flak_projectile", "required": false},
-    {"id": "wariumce:large_smoke_fire", "required": false},
-    {"id": "wariumce:artillery_fire_projectile", "required": false},
-    {"id": "wariumce:artillery_solid_projectile", "required": false},
-    {"id": "wariumce:fire_artillery_projectile", "required": false},
-    {"id": "wariumce:gas_artillery_projectile", "required": false}
+    {
+      "id": "wariumce:tank_fire_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:large_ap_fire",
+      "required": false
+    },
+    {
+      "id": "wariumce:large_heat_fire",
+      "required": false
+    },
+    {
+      "id": "wariumce:large_solid_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:large_flak_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:large_smoke_fire",
+      "required": false
+    },
+    {
+      "id": "wariumce:artillery_fire_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:artillery_solid_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:fire_artillery_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:gas_artillery_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:ir_missile",
+      "required": false
+    },
+    {
+      "id": "wariumce:seeker_spear_missile_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:radar_spear_missile_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:strike_spear_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:fire_spear_rocket_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:large_radar_missile_projectile",
+      "required": false
+    },
+    {
+      "id": "wariumce:large_rocket",
+      "required": false
+    }
   ]
 }

@@ -46,7 +46,14 @@ public final class AioShell {
         ITEM = AutopilotBlocks.ITEMS.register("aio_shell", () -> new BlockItem(BLOCK.get(), new Item.Properties().stacksTo(16)));
         ENTITY = ENTITIES.register("aio_shell", () -> EntityType.Builder
                 .<AioShellProjectile>of(AioShellProjectile::new, MobCategory.MISC)
-                .sized(0.2f, 0.2f).fireImmune().clientTrackingRange(16).updateInterval(1).build("aio_shell"));
+                .sized(0.8f, 0.8f).fireImmune().clientTrackingRange(16).updateInterval(1)
+                .setShouldReceiveVelocityUpdates(false).build("aio_shell"));   // as CBC's own shells
         ENTITIES.register(modBus);
+        // CBC only reads a shell's munition properties (its built-in charge, its damage) for shell types registered
+        // with a handler: without this the AIO Shell fired with no charge and hit with no force.
+        modBus.addListener((net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent e) -> e.enqueueWork(() ->
+                rbasamoyai.createbigcannons.munitions.config.MunitionPropertiesHandler.registerProjectileHandler(
+                        ENTITY.get(),
+                        rbasamoyai.createbigcannons.index.CBCMunitionPropertiesHandlers.INERT_BIG_CANNON_PROJECTILE)));
     }
 }

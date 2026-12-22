@@ -1,0 +1,25 @@
+{
+  "replace": false,
+  "values": [
+    {
+      "id": "wariumce:empty_missile_hardpoint",
+      "required": false
+    },
+    {
+      "id": "wariumce:radar_spear_missile_hardpoint",
+      "required": false
+    },
+    {
+      "id": "wariumce:strike_spear_missile_hardpoint",
+      "required": false
+    },
+    {
+      "id": "wariumce:seeker_spear_missile_hardpoint",
+      "required": false
+    },
+    {
+      "id": "wariumce:fire_spear_missile_hardpoint",
+      "required": false
+    }
+  ]
+}

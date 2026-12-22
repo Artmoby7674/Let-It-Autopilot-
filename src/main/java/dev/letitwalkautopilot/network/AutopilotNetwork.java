@@ -30,7 +30,7 @@ public final class AutopilotNetwork {
     }
 
     public static void register(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar("4");   // bump whenever a payload is added or changes shape
+        PayloadRegistrar registrar = event.registrar("5");   // bump whenever a payload is added or changes shape
         registrar.playToServer(SetConfigPayload.TYPE, SetConfigPayload.CODEC, AutopilotNetwork::handleSetConfig);
         registrar.playToServer(SavePlanPayload.TYPE, SavePlanPayload.CODEC, AutopilotNetwork::handleSavePlan);
         registrar.playToClient(GunSightPayload.TYPE, GunSightPayload.CODEC,
@@ -57,6 +57,8 @@ public final class AutopilotNetwork {
                         dev.letitwalkautopilot.weapon.AimPoints.receive(sp, payload.point(), payload.look());
                     }
                 }));
+        registrar.playToClient(MissilesPayload.TYPE, MissilesPayload.CODEC,
+                (payload, context) -> context.enqueueWork(() -> MissileMarksClient.receive(payload)));
         registrar.playToServer(LockClickPayload.TYPE, LockClickPayload.CODEC,
                 (payload, context) -> context.enqueueWork(() -> {
                     if (context.player() instanceof net.minecraft.server.level.ServerPlayer sp) {
@@ -231,6 +233,32 @@ public final class AutopilotNetwork {
                 net.minecraft.core.UUIDUtil.STREAM_CODEC, LockPayload::sub,
                 VEC3, LockPayload::local,
                 LockPayload::new);
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    public static final int MAX_MISSILES = 64;
+
+    /** A missile to mark: its network id, where it is, and whether it is coming for the player (else it is theirs). */
+    public record MissileMark(int entity, net.minecraft.world.phys.Vec3 at, boolean incoming) {
+        public static final StreamCodec<ByteBuf, MissileMark> CODEC = StreamCodec.composite(
+                ByteBufCodecs.VAR_INT, MissileMark::entity,
+                VEC3, MissileMark::at,
+                ByteBufCodecs.BOOL, MissileMark::incoming,
+                MissileMark::new);
+    }
+
+    /** The missiles in flight a player should see marked: their own, and those coming for them. */
+    public record MissilesPayload(java.util.List<MissileMark> missiles) implements CustomPacketPayload {
+        public static final Type<MissilesPayload> TYPE =
+                new Type<>(ResourceLocation.fromNamespaceAndPath(MODID, "missiles"));
+
+        public static final StreamCodec<ByteBuf, MissilesPayload> CODEC = StreamCodec.composite(
+                MissileMark.CODEC.apply(ByteBufCodecs.list(MAX_MISSILES)), MissilesPayload::missiles,
+                MissilesPayload::new);
 
         @Override
         public Type<? extends CustomPacketPayload> type() {

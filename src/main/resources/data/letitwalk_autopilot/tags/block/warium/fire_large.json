@@ -20,6 +20,14 @@
     {
       "id": "wariumce:radar_spear_missile_hardpoint",
       "required": false
+    },
+    {
+      "id": "wariumce:seeker_spear_missile_hardpoint",
+      "required": false
+    },
+    {
+      "id": "wariumce:fire_spear_missile_hardpoint",
+      "required": false
     }
   ]
 }

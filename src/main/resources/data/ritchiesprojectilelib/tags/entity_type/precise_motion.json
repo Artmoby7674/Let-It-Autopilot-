@@ -1,0 +1,9 @@
+{
+  "replace": false,
+  "values": [
+    {
+      "id": "letitwalk_autopilot:aio_shell",
+      "required": false
+    }
+  ]
+}

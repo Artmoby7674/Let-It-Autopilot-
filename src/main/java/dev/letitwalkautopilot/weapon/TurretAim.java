@@ -555,7 +555,7 @@ final class TurretAim {
             return false;   // smoke launchers: where they aim does not matter
         }
         return dev.letitwalkautopilot.data.WeaponProfiles.of(state) != null
-                || state.is(WariumCompat.HEAVY) || state.is(WariumCompat.MISSILE)
+                || state.is(WariumCompat.HEAVY) || state.is(WariumCompat.MISSILE) || state.is(WariumCompat.HARDPOINT)
                 || state.is(WariumCompat.LIGHT) && !BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath().endsWith("_drum");
     }
 
@@ -633,6 +633,7 @@ final class TurretAim {
                     + barrels(level, pos, state, null, "artillery_barrel", 10) / 1.25) * mv;
             case "rocket_pod" -> 6.0;
             case "large_rocket_pod" -> 5.0;
+            case "fire_spear_missile_hardpoint" -> 6.0;   // unguided; the guided spears steer themselves
             default -> 0.0;
         };
         return (float) speed;
@@ -722,7 +723,8 @@ final class TurretAim {
                     breech[0] = p.immutable();
                 }
             } else if (warium[0] == null && !smoke(state) && (state.is(WariumCompat.LIGHT) || state.is(WariumCompat.HEAVY)
-                    || state.is(WariumCompat.MISSILE) || dev.letitwalkautopilot.data.WeaponProfiles.of(state) != null)) {
+                    || state.is(WariumCompat.MISSILE) || state.is(WariumCompat.HARDPOINT)
+                    || dev.letitwalkautopilot.data.WeaponProfiles.of(state) != null)) {
                 Direction facing = facing(state);
                 if (facing != null) {
                     warium[0] = new Gun(Vec3.atCenterOf(p), Vec3.atLowerCornerOf(facing.getNormal()), Vec3.atCenterOf(p), false,

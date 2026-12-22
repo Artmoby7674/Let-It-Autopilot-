@@ -22,7 +22,8 @@
     "ServerLevelTickMixin",
     "WariumPulseFireMixin",
     "WariumCannonRecoilMixin",
-    "WariumSpearGuidanceMixin"
+    "WariumSpearGuidanceMixin",
+    "WariumMissileGuidanceMixin"
   ],
   "injectors": {
     "defaultRequire": 0
@@ -36,6 +37,7 @@
     "ItemPickerMenuAccessor",
     "CreativeTabSectionMixin",
     "LegJointRendererAxisMixin",
-    "SableCameraUnlockMixin"
+    "SableCameraUnlockMixin",
+    "ConfigToggleColorMixin"
   ]
 }

@@ -212,6 +212,11 @@ public final class AimCrosshair {
 
     // ---------------------------------------------------------------- each tick: landings, aim point, ghost, lead
 
+    /** The last aim point and look sent while the camera showed where to aim (see {@link AimHold}). */
+    @Nullable
+    private static Vec3 heldPoint;
+    private static Vec3 heldLook;
+
     /** Ticks seen: the sights' rays and shell flights are worked out every other tick (no visible difference). */
     private static long ticks;
 
@@ -232,6 +237,7 @@ public final class AimCrosshair {
         LocalPlayer player = mc.player;
         AutopilotNetwork.GunSightPayload sight = GunSight.current();
         if (player == null || mc.level == null || sight == null || !aiming()) {
+            heldPoint = null;   // a new turn at the guns starts from a fresh aim
             return;
         }
         SubLevelContainer container = SubLevelContainer.getContainer(mc.level);
@@ -352,7 +358,15 @@ public final class AimCrosshair {
             Vec3 far = DistantHorizonsCompat.raycast("camera", from, look, range());
             point = far != null && !mc.level.hasChunkAt(net.minecraft.core.BlockPos.containing(far)) ? far : end;
         }
-        PacketDistributor.sendToServer(new AutopilotNetwork.AimPointPayload(point, look));
+        // In the front view or a cinematic the camera doesn't show where the guns should go: keep the last aim.
+        // (Nothing held yet: send nothing, and the guns follow the player's own look.)
+        if (!AimHold.held()) {
+            heldPoint = point;
+            heldLook = look;
+        }
+        if (heldPoint != null) {
+            PacketDistributor.sendToServer(new AutopilotNetwork.AimPointPayload(heldPoint, heldLook));
+        }
 
         // Where the guns can go, when the walker's swivels keep them from the aim.
         // (Limits are in the space of what the turrets stand on: the world itself for turrets on the ground.)

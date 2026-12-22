@@ -59,37 +59,34 @@ public final class MechSpawner {
     private static final String GUIDE = """
             # Let it Walk! Autopilot: custom mechs
 
-            Wild mechs spawn from Create schematics in `config/letitwalk_autopilot/schematics/`. You can add your own.
+            Wild mechs spawn from the mechs in `config/letitwalk_autopilot/mechs.json`. Each one is a schematic in
+            `config/letitwalk_autopilot/schematics/` with its own spawn settings.
 
-            ## Adding a mech
+            ## Adding a mech (in game)
 
-            1. Build the mech with a Walker Core, but do NOT assemble it (do not right-click the core yet).
-            2. Save it with Create's Schematic and Quill. The file goes to the game's `schematics` folder.
-            3. Copy the `.nbt` file into `config/letitwalk_autopilot/schematics/`.
-            4. Rename it following the naming rules below. Files with a wrong name are ignored.
+            1. Build the mech with a Walker Core. Either leave it unassembled and save it with Create's Schematic and
+               Quill, or assemble it and save it with Sable Photomancy.
+            2. Press Esc, open Mods, pick Let It Autopilot and press Config.
+            3. Press "Add saved build", pick your save, then set its behavior, size class and where it may spawn.
+            4. Press Done. The save is copied into the schematics folder and the mech can spawn right away.
 
-            An autopilot block is optional: if the schematic has none, one is added next to the Walker Core.
+            If you save the build again later, select it and press "Update from save".
 
-            ## Naming rules
+            An autopilot block is optional: if the mech has none, one is added next to the Walker Core.
 
-            ```
-            <behavior>_<feet>_<body>_<size>.nbt
-            ```
+            ## Settings
 
-            Parts are separated by underscores, in lower or upper case.
+            | Setting    | Meaning |
+            |------------|---------|
+            | enabled    | Whether it spawns at all (`/autopilot spawn` works either way) |
+            | behavior   | `passive`, `aggressive`, `cautious`, `skittish` or `guardian` |
+            | sizeClass  | 1 (small, from the start) to 8 (huge, late), see below |
+            | weight     | How often it is picked compared with the others (1 = normal, 2 = twice as often) |
+            | dimensions | Dimension ids it may spawn in, e.g. `minecraft:overworld` (empty: any) |
+            | biomes     | Biome ids or `#tags` it may spawn in, e.g. `minecraft:desert`, `#minecraft:is_forest` (empty: any land) |
+            | water      | Whether it may spawn over oceans and rivers |
 
-            | Part     | Required | Values |
-            |----------|----------|--------|
-            | behavior | yes      | `passive`, `aggressive`, `cautious`, `skittish` or `guardian` |
-            | feet     | no       | `hover` if the mech has Jet Feet (only a label: jet feet are detected on their own) |
-            | body     | yes      | Any word or words, e.g. `spider`, `biped`, `big_crawler` |
-            | size     | yes      | Size class, a number from 1 to 8 |
-
-            Examples:
-
-            - `passive_spider_1.nbt`: a small, harmless spider.
-            - `aggressive_hover_biped_4.nbt`: a hunting biped with jet feet.
-            - `guardian_artcorp_crawler_6.nbt`: a large crawler guarding its spawn point (the body is `artcorp_crawler`).
+            Old schematics named `<behavior>_<body>_<size>.nbt` in the folder are added to the list on their own.
 
             ## Behaviors
 
@@ -218,7 +215,7 @@ public final class MechSpawner {
         if (world.isCleared(dim, cx, cz) || world.hasLiveMechNear(dim, cx, cz, level.getGameTime())) {
             return;   // a defeated mech made this area safe, or a wild mech already lives here
         }
-        List<Choice> options = candidates(world);
+        List<Choice> options = candidates(world, level);
         if (options.isEmpty()) {
             return;
         }
@@ -233,8 +230,7 @@ public final class MechSpawner {
         if (level.getBrightness(LightLayer.BLOCK, spawnPos) > AutopilotConfig.MAX_BLOCK_LIGHT.get()) {
             return;
         }
-        var biome = level.getBiome(spawnPos);
-        if (biome.is(BiomeTags.IS_OCEAN) || biome.is(BiomeTags.IS_RIVER)) {
+        if (!biomeAllowed(choice.entry(), level.getBiome(spawnPos))) {
             return;
         }
 
@@ -377,26 +373,49 @@ public final class MechSpawner {
         return true;
     }
 
-    private record Choice(Path file, MechProfile profile, double weight) {
+    private record Choice(Path file, MechProfile profile, double weight, MechList.Entry entry) {
     }
 
-    /** Schematics small enough for the world's progress so far (shared by all players). */
-    private static List<Choice> candidates(MechWorldData world) {
+    /**
+     * The spawn list's enabled mechs that may spawn in this dimension and are small enough for the world's progress
+     * so far (shared by all players).
+     */
+    private static List<Choice> candidates(MechWorldData world, ServerLevel level) {
         List<Choice> out = new ArrayList<>();
         int maxClass = world.maxSizeClass();
-        for (Path file : listSchematics()) {
-            Optional<MechProfile> profile = MechProfile.parse(file.getFileName().toString());
-            if (profile.isEmpty()) {
+        String dim = level.dimension().location().toString();
+        for (MechList.Entry e : MechList.get()) {
+            if (!e.enabled || e.weight <= 0 || e.sizeClass > maxClass
+                    || !e.dimensions.isEmpty() && e.dimensions.stream().noneMatch(d -> d.trim().equals(dim))) {
                 continue;
             }
-            MechProfile p = profile.get();
-            if (p.sizeClass() > maxClass) {
+            Path file = schematicFolder().resolve(e.file);
+            if (!Files.isRegularFile(file)) {
                 continue;
             }
             // Bigger mechs are rarer.
-            out.add(new Choice(file, p, 1.0 / p.sizeClass()));
+            out.add(new Choice(file, e.profile(), e.weight / e.sizeClass, e));
         }
         return out;
+    }
+
+    /** Whether a mech may spawn in this biome: its list (ids or #tags), or any land biome when the list is empty. */
+    private static boolean biomeAllowed(MechList.Entry e, net.minecraft.core.Holder<Biome> biome) {
+        if (e.biomes.isEmpty()) {
+            return e.water || !biome.is(BiomeTags.IS_OCEAN) && !biome.is(BiomeTags.IS_RIVER);
+        }
+        for (String b : e.biomes) {
+            String id = b.trim();
+            if (id.startsWith("#")) {
+                var rl = net.minecraft.resources.ResourceLocation.tryParse(id.substring(1));
+                if (rl != null && biome.is(net.minecraft.tags.TagKey.create(Registries.BIOME, rl))) {
+                    return true;
+                }
+            } else if (biome.unwrapKey().map(k -> k.location().toString().equals(id)).orElse(false)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static Choice pick(List<Choice> options, ServerLevel level) {
@@ -423,14 +442,12 @@ public final class MechSpawner {
         world.seen(id, level.dimension().location().toString(), x, z, profile.sizeClass(), level.getGameTime());
     }
 
-    /** The names (without .nbt) of the schematics in the folder whose names follow the naming rules. */
+    /** The names (without .nbt) of the schematics in the folder. */
     public static List<String> schematicNames() {
         List<String> out = new ArrayList<>();
         for (Path file : listSchematics()) {
             String name = file.getFileName().toString();
-            if (MechProfile.parse(name).isPresent()) {
-                out.add(name.substring(0, name.length() - 4));
-            }
+            out.add(name.substring(0, name.length() - 4));
         }
         out.sort(null);
         return out;
@@ -455,11 +472,11 @@ public final class MechSpawner {
         if (file == null) {
             return "No schematic named " + name + " in config/letitwalk_autopilot/schematics";
         }
-        Optional<MechProfile> parsed = MechProfile.parse(file.getFileName().toString());
-        if (parsed.isEmpty()) {
-            return file.getFileName() + " does not follow the naming rules (see config/letitwalk_autopilot/guide.md)";
-        }
-        MechProfile profile = parsed.get();
+        // Its settings from the spawn list, else from an old-style name, else an aggressive class 1 mech.
+        MechList.Entry entry = MechList.find(file.getFileName().toString());
+        MechProfile profile = entry != null ? entry.profile()
+                : MechProfile.parse(file.getFileName().toString())
+                        .orElse(new MechProfile(file.getFileName().toString(), 1, false, name, 1));
         if (behavior >= 0) {
             profile = new MechProfile(profile.fileName(), behavior, profile.hover(), profile.body(), profile.sizeClass());
         }

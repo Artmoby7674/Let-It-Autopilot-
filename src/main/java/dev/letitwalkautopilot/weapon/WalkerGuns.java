@@ -281,9 +281,21 @@ public final class WalkerGuns {
         return sub == null ? null : centre(sub);
     }
 
-    /** The walker {@code any} belongs to was shot by the walker {@code attacker}: it fights back. */
+    /** The body a part (turret) belongs to; the part itself if it is a body. */
+    public static SubLevel walkerRoot(ServerLevel level, SubLevel any) {
+        return WariumCompat.root(level, any);
+    }
+
+    /**
+     * The walker {@code any} belongs to was shot by the walker {@code attacker}: it fights back, unless the two
+     * belong to friends (the same player, party or allied parties): then it was friendly fire.
+     */
     public static void provoke(ServerLevel level, SubLevel any, UUID attacker) {
         UUID root = WariumCompat.root(level, any).getUniqueId();
+        SubLevel them = walker(level, attacker);
+        if (them != null && dev.letitwalkautopilot.compat.WalkerOwners.friendlyWalkers(level, any, them)) {
+            return;
+        }
         if (!root.equals(attacker)) {
             PROVOKED.put(root, new Foe(attacker, level.getGameTime()));
         }

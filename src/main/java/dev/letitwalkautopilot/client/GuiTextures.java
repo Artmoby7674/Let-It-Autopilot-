@@ -1,0 +1,49 @@
+package dev.letitwalkautopilot.client;
+
+import com.mojang.blaze3d.systems.RenderSystem;
+import dev.letitwalkautopilot.LetItWalkAutopilot;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.resources.ResourceLocation;
+
+/**
+ * The UI background images (in assets/letitwalk_autopilot/textures/gui, 256x256 sheets) and drawing them faded.
+ * Each sheet keeps its panel at the top left and its selection bars below it; see each file's layout in the screens.
+ */
+public final class GuiTextures {
+    public static final ResourceLocation AUTOPILOT_HUD = tex("autopilot_hud");
+    public static final ResourceLocation WEAPON_SELECT = tex("weapon_select");
+    public static final ResourceLocation WALKER_PLAN = tex("walker_plan");
+
+    private GuiTextures() {
+    }
+
+    private static ResourceLocation tex(String name) {
+        return ResourceLocation.fromNamespaceAndPath(LetItWalkAutopilot.MODID, "textures/gui/" + name + ".png");
+    }
+
+    /** Draws part of a 256x256 sheet, its own transparency kept and everything faded by {@code alpha} (0-1). */
+    public static void blit(GuiGraphics g, ResourceLocation sheet, int x, int y, int u, int v, int w, int h, float alpha) {
+        blit(g, sheet, 256, 256, x, y, u, v, w, h, alpha);
+    }
+
+    /** One element on a sheet: where it is and how big. */
+    public record Sprite(ResourceLocation sheet, int sheetW, int sheetH, int u, int v, int w, int h) {
+        public void draw(GuiGraphics g, int x, int y) {
+            blit(g, sheet, sheetW, sheetH, x, y, u, v, w, h, 1f);
+        }
+    }
+
+    /** Draws part of a sheet of any size. */
+    public static void blit(GuiGraphics g, ResourceLocation sheet, int sheetW, int sheetH, int x, int y, int u, int v,
+                            int w, int h, float alpha) {
+        if (alpha <= 0.002f) {
+            return;
+        }
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        g.setColor(1f, 1f, 1f, alpha);
+        g.blit(sheet, x, y, u, v, w, h, sheetW, sheetH);
+        g.setColor(1f, 1f, 1f, 1f);
+        RenderSystem.disableBlend();
+    }
+}

@@ -1,0 +1,157 @@
+package dev.letitwalkautopilot.compat;
+
+import dev.letitwalk.content.WalkerCoreBlockEntity;
+import dev.letitwalk.walker.WalkerTracker;
+import dev.letitwalkautopilot.LetItWalkAutopilot;
+import dev.letitwalkautopilot.weapon.WalkerPilots;
+import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.sublevel.SubLevel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.saveddata.SavedData;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.ModList;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * Who a walker belongs to, so walkers of friends never fight: the player who last piloted it, or who first set up its
+ * autopilot. Kept per Walker Core (by dimension and position, which stay the same across reloads). Friends are the
+ * same player, or with Open Parties and Claims installed, players in the same party or allied parties.
+ */
+@EventBusSubscriber(modid = LetItWalkAutopilot.MODID)
+public final class WalkerOwners extends SavedData {
+    private static final String NAME = LetItWalkAutopilot.MODID + "_walker_owners";
+    private static final SavedData.Factory<WalkerOwners> FACTORY =
+            new SavedData.Factory<>(WalkerOwners::new, WalkerOwners::load);
+    private static final boolean OPAC = ModList.get().isLoaded("openpartiesandclaims");
+    private static boolean opacFailed;
+
+    private final Map<String, UUID> owners = new HashMap<>();
+
+    private static WalkerOwners get(MinecraftServer server) {
+        return server.overworld().getDataStorage().computeIfAbsent(FACTORY, NAME);
+    }
+
+    private static String key(ServerLevel level, BlockPos core) {
+        return level.dimension().location() + "|" + core.asLong();
+    }
+
+    /** Records the owner of the walker whose core is at {@code core}; {@code replace}: even if it has one. */
+    public static void claim(ServerLevel level, BlockPos core, UUID player, boolean replace) {
+        WalkerOwners data = get(level.getServer());
+        String k = key(level, core);
+        UUID old = data.owners.get(k);
+        if (old == null || replace && !old.equals(player)) {
+            data.owners.put(k, player);
+            data.setDirty();
+        }
+    }
+
+    /** The owner of the walker {@code any} belongs to (body, leg or turret), or null for none (a wild mech). */
+    @Nullable
+    public static UUID ownerOf(ServerLevel level, SubLevel any) {
+        BlockPos core = WalkerTracker.coreOf(any);
+        if (core == null) {
+            SubLevel root = dev.letitwalkautopilot.weapon.WalkerGuns.walkerRoot(level, any);
+            core = root == null ? null : WalkerTracker.coreOf(root);
+        }
+        WalkerOwners data = get(level.getServer());
+        if (core != null) {
+            return data.owners.get(key(level, core));
+        }
+        // A leg segment: find the owned walker whose legs include it.
+        String dim = level.dimension().location() + "|";
+        for (Map.Entry<String, UUID> e : data.owners.entrySet()) {
+            if (!e.getKey().startsWith(dim)) {
+                continue;
+            }
+            BlockPos pos = BlockPos.of(Long.parseLong(e.getKey().substring(dim.length())));
+            if (level.isLoaded(pos) && level.getBlockEntity(pos) instanceof WalkerCoreBlockEntity be) {
+                for (dev.letitwalk.walker.LegRuntime leg : be.legs) {
+                    if (leg != null && leg.built != null && leg.built.segments.contains(any.getUniqueId())) {
+                        return e.getValue();
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Whether two players are friends: the same player, same party or allied parties. */
+    public static boolean friends(MinecraftServer server, @Nullable UUID a, @Nullable UUID b) {
+        if (a == null || b == null) {
+            return false;
+        }
+        if (a.equals(b)) {
+            return true;
+        }
+        if (!OPAC || opacFailed) {
+            return false;
+        }
+        try {
+            return OpacCompat.friends(server, a, b);
+        } catch (RuntimeException | LinkageError e) {
+            opacFailed = true;
+            LetItWalkAutopilot.LOGGER.warn("Open Parties and Claims party check failed; walkers will only spare "
+                    + "their own owner's walkers", e);
+            return false;
+        }
+    }
+
+    /** Whether two walkers (any of their parts) belong to friends. */
+    public static boolean friendlyWalkers(ServerLevel level, SubLevel a, SubLevel b) {
+        return friends(level.getServer(), ownerOf(level, a), ownerOf(level, b));
+    }
+
+    /** Pilots own what they pilot (checked every second). */
+    @SubscribeEvent
+    public static void onServerTick(ServerTickEvent.Post event) {
+        MinecraftServer server = event.getServer();
+        if (server.getTickCount() % 20 != 0) {
+            return;
+        }
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            WalkerCoreBlockEntity core = WalkerPilots.coreOf(player);
+            if (core != null && core.getLevel() instanceof ServerLevel level
+                    && Sable.HELPER.getContaining(level, core.getBlockPos()) != null) {
+                claim(level, core.getBlockPos(), player.getUUID(), true);
+            }
+        }
+    }
+
+    private static WalkerOwners load(CompoundTag tag, HolderLookup.Provider registries) {
+        WalkerOwners data = new WalkerOwners();
+        for (Tag t : tag.getList("Owners", Tag.TAG_COMPOUND)) {
+            CompoundTag e = (CompoundTag) t;
+            if (e.hasUUID("Owner")) {
+                data.owners.put(e.getString("Core"), e.getUUID("Owner"));
+            }
+        }
+        return data;
+    }
+
+    @Override
+    public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
+        ListTag list = new ListTag();
+        owners.forEach((k, v) -> {
+            CompoundTag e = new CompoundTag();
+            e.putString("Core", k);
+            e.putUUID("Owner", v);
+            list.add(e);
+        });
+        tag.put("Owners", list);
+        return tag;
+    }
+}

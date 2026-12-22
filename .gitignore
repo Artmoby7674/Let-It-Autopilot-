@@ -5,3 +5,5 @@ run/
 .vscode/
 *.iml
 out/
+tools/
+Tools/

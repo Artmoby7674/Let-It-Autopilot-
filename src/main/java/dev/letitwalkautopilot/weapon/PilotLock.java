@@ -164,9 +164,32 @@ public final class PilotLock {
             }
             return;
         }
+        if (friendly(level, pilot, lock)) {
+            // Never aim at friends: the pilot's own walkers, or (with Open Parties and Claims) party members and
+            // allies and their walkers.
+            pilot.displayClientMessage(net.minecraft.network.chat.Component.literal("Friendly: not locked"), true);
+            if (LOCKS.remove(root) != null) {
+                send(pilot, null);
+            }
+            return;
+        }
         lock.point = resolve(lock);
         LOCKS.put(root, lock);
         send(pilot, lock);
+    }
+
+    /** Whether a new lock is on a friend of the pilot, or a friend's walker. */
+    private static boolean friendly(ServerLevel level, ServerPlayer pilot, Lock lock) {
+        var server = level.getServer();
+        if (lock.entity != null) {
+            Entity e = level.getEntity(lock.entity);
+            return e instanceof net.minecraft.world.entity.player.Player p
+                    && dev.letitwalkautopilot.compat.WalkerOwners.friends(server, pilot.getUUID(), p.getUUID());
+        }
+        SubLevelContainer container = SubLevelContainer.getContainer(level);
+        SubLevel sub = container == null || lock.sub == null ? null : container.getSubLevel(lock.sub);
+        return sub != null && dev.letitwalkautopilot.compat.WalkerOwners.friends(server, pilot.getUUID(),
+                dev.letitwalkautopilot.compat.WalkerOwners.ownerOf(level, sub));
     }
 
     /** Whether an entity is on (or riding something on) one of the walker's own structures: never a target. */

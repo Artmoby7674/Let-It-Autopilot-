@@ -35,8 +35,11 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * Ammo storage that merges with touching containers like a Create vault: 1 or 2 wide (as tall as it is wide) and up to
- * 3 long (1 wide) or 5 long (2 wide), lying along X or Z with its red-dot end toward whoever placed it. Touching containers that don't fill such a box stay single.
+ * Ammo storage that merges like a Create vault: 1 or 2 wide (as tall as it is wide) and up to 3 long (1 wide) or 5
+ * long (2 wide), lying along X or Z with its red-dot end toward whoever placed it. Each block's state says where it
+ * sits in its container, so a container knows its own blocks: a new block joins only if the result is still a valid
+ * box, and full containers next to each other stay apart. Placing one on the end of a 2-wide container adds a whole
+ * 2x2 layer (see AmmoContainerItem).
  * Each block holds its own slots; the merged container shows them as one inventory.
  */
 public class AmmoContainerBlock extends Block implements EntityBlock {
@@ -92,11 +95,52 @@ public class AmmoContainerBlock extends Block implements EntityBlock {
         return new AmmoContainerBlockEntity(pos, state);
     }
 
+    /** Set while a whole layer is being placed, so the blocks merge once, when all four are in. */
+    static boolean placingLayer;
+
     @Override
     protected void onPlace(BlockState state, Level level, BlockPos pos, BlockState oldState, boolean moving) {
         super.onPlace(state, level, pos, oldState, moving);
-        if (!level.isClientSide && !oldState.is(this)) {
-            reform(level, pos);
+        // Only a new single block looks for a container to join; merged blocks being moved keep their place.
+        if (!level.isClientSide && !oldState.is(this) && single(state) && !placingLayer) {
+            merge(level, pos);
+        }
+    }
+
+    /** A part of this container went away: if it is now incomplete, its blocks come apart and merge again. */
+    @Override
+    protected void tick(BlockState state, net.minecraft.server.level.ServerLevel level, BlockPos pos,
+                        net.minecraft.util.RandomSource random) {
+        if (single(state) || intact(level, pos, state)) {
+            return;
+        }
+        // The rest of the broken container: touching merged blocks of the same kind that are not whole either
+        // (a whole container next to it is left alone).
+        List<BlockPos> left = new ArrayList<>();
+        Set<BlockPos> seen = new HashSet<>();
+        ArrayDeque<BlockPos> open = new ArrayDeque<>();
+        open.add(pos.immutable());
+        seen.add(pos.immutable());
+        while (!open.isEmpty() && left.size() < MAX_BLOCKS) {
+            BlockPos p = open.poll();
+            BlockState s = level.getBlockState(p);
+            if (s.is(this) && !single(s) && s.getValue(FACING) == state.getValue(FACING)
+                    && s.getValue(WIDE) == state.getValue(WIDE) && !intact(level, p, s)) {
+                left.add(p);
+                for (Direction d : Direction.values()) {
+                    if (seen.add(p.relative(d))) {
+                        open.add(p.relative(d));
+                    }
+                }
+                level.setBlock(p, s.setValue(WIDE, false).setValue(SECTION, Section.SOLO).setValue(RIGHT, false)
+                        .setValue(UPPER, false), Block.UPDATE_CLIENTS);
+                level.invalidateCapabilities(p);
+            }
+        }
+        for (BlockPos p : left) {
+            if (single(level.getBlockState(p))) {
+                merge(level, p);
+            }
         }
     }
 
@@ -112,10 +156,11 @@ public class AmmoContainerBlock extends Block implements EntityBlock {
             }
         }
         super.onRemove(state, level, pos, newState, moving);
-        if (!level.isClientSide) {
-            for (Direction d : Direction.values()) {
-                if (level.getBlockState(pos.relative(d)).is(this)) {
-                    reform(level, pos.relative(d));
+        if (!level.isClientSide && !single(state)) {
+            // Checked a moment later: when a walker assembles, the whole container moves at once and stays whole.
+            for (BlockPos p : expected(level, pos, state)) {
+                if (!p.equals(pos) && level.getBlockState(p).is(this)) {
+                    level.scheduleTick(p, this, 2);
                 }
             }
         }
@@ -172,39 +217,174 @@ public class AmmoContainerBlock extends Block implements EntityBlock {
                 parts.stream().map(AmmoContainerBlockEntity::items).toArray(net.neoforged.neoforge.items.IItemHandlerModifiable[]::new));
     }
 
-    /** The blocks of the container this block belongs to: itself alone unless it is merged. */
-    public static List<BlockPos> structure(Level level, BlockPos pos) {
-        BlockState state = level.getBlockState(pos);
-        if (!(state.getBlock() instanceof AmmoContainerBlock)
-                || !state.getValue(WIDE) && state.getValue(SECTION) == Section.SOLO) {
-            return List.of(pos);
-        }
-        return connected(level, pos, state.getBlock(), MAX_BLOCKS);
+    static boolean single(BlockState state) {
+        return !state.getValue(WIDE) && state.getValue(SECTION) == Section.SOLO;
     }
 
-    /** Touching containers, up to limit + 1 (more than limit means too many). */
-    private static List<BlockPos> connected(Level level, BlockPos start, Block block, int limit) {
-        List<BlockPos> found = new ArrayList<>();
-        Set<BlockPos> seen = new HashSet<>();
-        ArrayDeque<BlockPos> open = new ArrayDeque<>();
-        open.add(start.immutable());
-        seen.add(start.immutable());
-        while (!open.isEmpty() && found.size() <= limit) {
-            BlockPos p = open.poll();
-            found.add(p);
-            for (Direction d : Direction.values()) {
-                BlockPos n = p.relative(d);
-                if (seen.add(n) && level.getBlockState(n).is(block)) {
-                    open.add(n);
+    /** The blocks of the container this block belongs to: itself alone unless it is merged (and whole). */
+    public static List<BlockPos> structure(Level level, BlockPos pos) {
+        BlockState state = level.getBlockState(pos);
+        if (!(state.getBlock() instanceof AmmoContainerBlock) || single(state) || !intact(level, pos, state)) {
+            return List.of(pos);
+        }
+        return expected(level, pos, state);
+    }
+
+    /** Whether every block the state says belongs to its container is there and agrees. */
+    private static boolean intact(Level level, BlockPos pos, BlockState state) {
+        List<BlockPos> all = expected(level, pos, state);
+        if (all.isEmpty()) {
+            return false;
+        }
+        for (BlockPos p : all) {
+            BlockState s = level.getBlockState(p);
+            if (!(s.getBlock() instanceof AmmoContainerBlock) || s.getValue(FACING) != state.getValue(FACING)
+                    || s.getValue(WIDE) != state.getValue(WIDE) || single(s) && all.size() > 1) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * The container's blocks as this block's state describes them: along its facing from the FRONT end to the BACK
+     * end, and for a wide one the block beside and above or below each. Empty if the state can't be followed.
+     */
+    private static List<BlockPos> expected(Level level, BlockPos pos, BlockState state) {
+        if (state.getValue(SECTION) != Section.SOLO) {
+            return walk(level, pos, state);
+        }
+        List<BlockPos> line = new ArrayList<>();
+        line.add(pos.immutable());
+        return widen(line, state);
+    }
+
+    private static List<BlockPos> widen(List<BlockPos> line, BlockState state) {
+        if (!state.getValue(WIDE)) {
+            return line;
+        }
+        Direction f = state.getValue(FACING);
+        Direction across = state.getValue(RIGHT) ? f.getClockWise() : f.getCounterClockWise();
+        Direction up = state.getValue(UPPER) ? Direction.DOWN : Direction.UP;
+        List<BlockPos> out = new ArrayList<>();
+        for (BlockPos p : line) {
+            out.add(p);
+            out.add(p.relative(across));
+            out.add(p.relative(up));
+            out.add(p.relative(across).relative(up));
+        }
+        return out;
+    }
+
+    private static List<BlockPos> walk(Level level, BlockPos pos, BlockState state) {
+        Direction f = state.getValue(FACING);
+        List<BlockPos> line = new ArrayList<>();
+        line.add(pos.immutable());
+        int max = state.getValue(WIDE) ? 5 : 3;
+        // Toward the FRONT end (against FACING).
+        Section sec = state.getValue(SECTION);
+        BlockPos p = pos;
+        while (sec != Section.FRONT) {
+            p = p.relative(f.getOpposite());
+            BlockState s = level.getBlockState(p);
+            if (!(s.getBlock() instanceof AmmoContainerBlock) || s.getValue(FACING) != f || line.size() >= max) {
+                return List.of();
+            }
+            line.add(p.immutable());
+            sec = s.getValue(SECTION);
+            if (sec == Section.BACK || sec == Section.SOLO) {
+                return List.of();
+            }
+        }
+        // Toward the BACK end.
+        sec = state.getValue(SECTION);
+        p = pos;
+        while (sec != Section.BACK) {
+            p = p.relative(f);
+            BlockState s = level.getBlockState(p);
+            if (!(s.getBlock() instanceof AmmoContainerBlock) || s.getValue(FACING) != f || line.size() >= max) {
+                return List.of();
+            }
+            line.add(p.immutable());
+            sec = s.getValue(SECTION);
+            if (sec == Section.FRONT || sec == Section.SOLO) {
+                return List.of();
+            }
+        }
+        return widen(line, state);
+    }
+
+    /**
+     * A new single block at pos joins the biggest valid container it can: a box holding it, made only of single
+     * blocks and whole containers. Nothing changes if no such box is bigger than the block itself.
+     */
+    private void merge(Level level, BlockPos pos) {
+        Direction placed = level.getBlockState(pos).getValue(FACING);
+        List<BlockPos> best = null;
+        Direction.Axis bestAxis = null;
+        for (Direction.Axis axis : new Direction.Axis[]{placed.getAxis(),
+                placed.getAxis() == Direction.Axis.X ? Direction.Axis.Z : Direction.Axis.X}) {
+            Direction alongDir = Direction.fromAxisAndDirection(axis, Direction.AxisDirection.POSITIVE);
+            Direction acrossDir = alongDir.getClockWise();
+            for (int w = 1; w <= 2; w++) {
+                for (int len = 1; len <= (w == 2 ? 5 : 3); len++) {
+                    if (w * w * len <= 1 || best != null && w * w * len <= best.size()) {
+                        continue;
+                    }
+                    for (int a = 0; a < len; a++) {
+                        for (int c = 0; c < w; c++) {
+                            for (int u = 0; u < w; u++) {
+                                BlockPos min = pos.relative(alongDir, -a).relative(acrossDir, -c).below(u);
+                                List<BlockPos> box = new ArrayList<>();
+                                for (int i = 0; i < len; i++) {
+                                    for (int j = 0; j < w; j++) {
+                                        for (int k = 0; k < w; k++) {
+                                            box.add(min.relative(alongDir, i).relative(acrossDir, j).above(k));
+                                        }
+                                    }
+                                }
+                                if (fits(level, box)) {
+                                    best = box;
+                                    bestAxis = axis;
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
-        return found;
+        if (best != null) {
+            shape(level, pos, best, bestAxis);
+        }
     }
 
-    /** Merges the containers touching pos into one, if they fill a valid box, or makes them all single. */
-    private void reform(Level level, BlockPos pos) {
-        List<BlockPos> blocks = connected(level, pos, this, MAX_BLOCKS);
+    /** Merges a single block at pos into the biggest container it can join (after a layer is placed). */
+    void mergeAt(Level level, BlockPos pos) {
+        if (single(level.getBlockState(pos))) {
+            merge(level, pos);
+        }
+    }
+
+    /** Whether every block of the box is a single container or part of a whole container inside the box. */
+    private boolean fits(Level level, List<BlockPos> box) {
+        Set<BlockPos> in = new HashSet<>(box);
+        for (BlockPos p : box) {
+            BlockState s = level.getBlockState(p);
+            if (!s.is(this)) {
+                return false;
+            }
+            if (!single(s)) {
+                List<BlockPos> whole = structure(level, p);
+                if (whole.size() <= 1 || !in.containsAll(whole)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /** Sets the states of a container filling this box. */
+    private void shape(Level level, BlockPos pos, List<BlockPos> blocks, Direction.Axis axis) {
         int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
         int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
         for (BlockPos p : blocks) {
@@ -212,27 +392,18 @@ public class AmmoContainerBlock extends Block implements EntityBlock {
             maxX = Math.max(maxX, p.getX()); maxY = Math.max(maxY, p.getY()); maxZ = Math.max(maxZ, p.getZ());
         }
         int dx = maxX - minX + 1, dy = maxY - minY + 1, dz = maxZ - minZ + 1;
-        Direction.Axis axis = shapeAxis(dx, dy, dz, level.getBlockState(pos).getValue(FACING).getAxis());
-        boolean valid = blocks.size() <= MAX_BLOCKS && blocks.size() == dx * dy * dz && axis != null;
-        Direction facing = valid ? facing(level, pos, blocks, axis) : null;
-
+        Direction facing = facing(level, pos, blocks, axis);
         for (BlockPos p : blocks) {
             BlockState state = level.getBlockState(p);
-            BlockState next;
-            if (!valid || blocks.size() == 1) {
-                next = state.setValue(WIDE, false).setValue(SECTION, Section.SOLO)
-                        .setValue(RIGHT, false).setValue(UPPER, false);
-            } else {
-                // The models are drawn with the back (red dot) at +Z and turned to face FACING; their +X side,
-                // "right", then lies counter-clockwise of FACING.
-                int length = axis == Direction.Axis.Z ? dz : dx;
-                int along = offset(p, facing, minX, minZ, maxX, maxZ);
-                int across = offset(p, facing.getCounterClockWise(), minX, minZ, maxX, maxZ);
-                Section section = length == 1 ? Section.SOLO
-                        : along == length - 1 ? Section.BACK : along == 0 ? Section.FRONT : Section.MIDDLE;
-                next = state.setValue(FACING, facing).setValue(WIDE, dy == 2).setValue(SECTION, section)
-                        .setValue(RIGHT, dy == 2 && across == 1).setValue(UPPER, dy == 2 && p.getY() > minY);
-            }
+            // The models are drawn with the back (red dot) at +Z and turned to face FACING; their +X side,
+            // "right", then lies counter-clockwise of FACING.
+            int length = axis == Direction.Axis.Z ? dz : dx;
+            int along = offset(p, facing, minX, minZ, maxX, maxZ);
+            int across = offset(p, facing.getCounterClockWise(), minX, minZ, maxX, maxZ);
+            Section section = length == 1 ? Section.SOLO
+                    : along == length - 1 ? Section.BACK : along == 0 ? Section.FRONT : Section.MIDDLE;
+            BlockState next = state.setValue(FACING, facing).setValue(WIDE, dy == 2).setValue(SECTION, section)
+                    .setValue(RIGHT, dy == 2 && across == 1).setValue(UPPER, dy == 2 && p.getY() > minY);
             if (next != state) {
                 level.setBlock(p, next, Block.UPDATE_CLIENTS);
             }
@@ -259,24 +430,4 @@ public class AmmoContainerBlock extends Block implements EntityBlock {
         return placed.getAxis() == axis ? placed : Direction.fromAxisAndDirection(axis, Direction.AxisDirection.POSITIVE);
     }
 
-    /** The axis a container of this size lies along, or null if it can't be one container. */
-    @Nullable
-    private static Direction.Axis shapeAxis(int dx, int dy, int dz, Direction.Axis placed) {
-        int width = dy;
-        if (width > 2) {
-            return null;
-        }
-        Direction.Axis axis;
-        if (dx == width && dz == width) {
-            axis = placed; // a cube: the way it was placed
-        } else if (dx == width) {
-            axis = Direction.Axis.Z;
-        } else if (dz == width) {
-            axis = Direction.Axis.X;
-        } else {
-            return null;
-        }
-        int length = axis == Direction.Axis.Z ? dz : dx;
-        return length <= (width == 2 ? 5 : 3) ? axis : null;
-    }
 }

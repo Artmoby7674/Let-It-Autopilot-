@@ -22,7 +22,8 @@ public class CourierAntMenu extends AbstractContainerMenu {
     public static final int INVENTORY_PANEL_X = 4;
     public static final int INVENTORY_PANEL_Y = 96;
     public static final int INVENTORY_X = INVENTORY_PANEL_X + 8;
-    public static final int INVENTORY_Y = INVENTORY_PANEL_Y + 18;
+    /** Slot positions of the vanilla inventory part (generic_54.png): items 14 below its top edge, hotbar 72. */
+    public static final int INVENTORY_Y = INVENTORY_PANEL_Y + 14;
     public static final int HOTBAR_Y = INVENTORY_Y + 58;
 
     public final CourierAnt ant;

@@ -1,0 +1,18 @@
+walker_plan.png (512x256): number, element, size, position (x,y of top left)
+ 1  Panel                    220x190  at 0,0
+ 2  Tab                      98x18   at 224,0
+ 3  Tab (hover)              98x18   at 326,0
+ 4  Tab (open)               98x18   at 224,20
+ 5  Patrol row               134x14   at 224,42
+ 6  Remove button            60x14   at 362,42
+ 7  Remove (hover)           60x14   at 424,42
+ 8  Wide button              196x18   at 224,60
+ 9  Wide button (hover)      196x18   at 224,80
+10  Half button              98x18   at 224,100
+11  Half button (hover)      98x18   at 326,100
+12  Done/Cancel button       100x18   at 224,120
+13  Done/Cancel (hover)      100x18   at 326,120
+14  Number field             100x16   at 224,140
+15  Number field (typing)    100x16   at 326,140
+16  Checkbox off             10x10   at 224,160
+17  Checkbox on              10x10   at 236,160

@@ -143,9 +143,8 @@ public final class WeaponSelect {
         List<WeaponGroup> groups = WeaponListClient.groups();
         int left = 12;
         int top = g.guiHeight() / 2 - PANEL_HEIGHT / 2;
-        g.fill(left, top, left + PANEL_WIDTH, top + PANEL_HEIGHT, argb(0.8f * a, COLOR_PANEL));
-        g.fill(left, top, left + PANEL_WIDTH, top + 1, argb(0.9f * a, COLOR_BORDER));
-        g.fill(left, top + PANEL_HEIGHT - 1, left + PANEL_WIDTH, top + PANEL_HEIGHT, argb(0.9f * a, COLOR_BORDER));
+        // weapon_select.png: the panel (150x78) at 0,0; the selection bar (142x12) at 0,80.
+        GuiTextures.blit(g, GuiTextures.WEAPON_SELECT, left, top, 0, 0, PANEL_WIDTH, PANEL_HEIGHT, a);
         g.drawString(mc.font, "Weapons", left + 6, top + 4, argb(a, COLOR_IDLE), false);
         String keys = "Shift+W / X";
         g.drawString(mc.font, keys, left + PANEL_WIDTH - 6 - mc.font.width(keys), top + 4, argb(0.6f * a, COLOR_IDLE),
@@ -154,7 +153,7 @@ public final class WeaponSelect {
         int x = left + 4;
         int width = PANEL_WIDTH - 8;
         int centreY = top + TITLE_HEIGHT + 3 + ((VISIBLE_ROWS - 1) / 2) * ROW_HEIGHT;
-        g.fill(x, centreY - 2, x + width, centreY + ROW_HEIGHT - 2, argb(0.9f * a, COLOR_BAR));
+        GuiTextures.blit(g, GuiTextures.WEAPON_SELECT, x, centreY - 2, 0, 80, width, ROW_HEIGHT, a);
         for (int i = 0; i <= groups.size(); i++) {
             float offset = i - scroll;
             float distance = Math.abs(offset);

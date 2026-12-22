@@ -83,6 +83,14 @@ public class AutopilotBlock extends BaseEntityBlock {
     @Override
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player,
                                                BlockHitResult hit) {
+        if (level instanceof net.minecraft.server.level.ServerLevel server) {
+            // Whoever first sets up a walker's autopilot owns the walker (until someone pilots it).
+            var sub = dev.ryanhcode.sable.Sable.HELPER.getContaining(server, pos);
+            BlockPos core = sub == null ? null : dev.letitwalk.walker.WalkerTracker.coreOf(sub);
+            if (core != null) {
+                dev.letitwalkautopilot.compat.WalkerOwners.claim(server, core, player.getUUID(), false);
+            }
+        }
         if (player.isShiftKeyDown()) {
             // Shift + right-click with an empty hand: take the Player ID out.
             if (!level.isClientSide && level.getBlockEntity(pos) instanceof AutopilotBlockEntity be

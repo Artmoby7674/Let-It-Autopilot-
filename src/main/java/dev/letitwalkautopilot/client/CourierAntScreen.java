@@ -22,18 +22,21 @@ import static dev.letitwalkautopilot.LetItWalkAutopilot.MODID;
  *     <li>0,0 (184 x 88): main panel. Title bar 0..15 (the name is typed there), slot frame at 78,27 (18 x 18),
  *     bottom bar 56..87 with the confirm button at 144,62 (22 x 20)</li>
  *     <li>184,62 (22 x 20): the confirm button when hovered</li>
- *     <li>0,120 (176 x 108): inventory panel, the same shape as Create's: slots from 7,17 (18 px apart, three
- *     rows), hotbar row from 7,75; drawn 4,96 below the main panel</li>
  * </ul>
+ * The player inventory below it is vanilla's own (the lower part of textures/gui/container/generic_54.png), so
+ * resource packs change it too.
  */
 public class CourierAntScreen extends AbstractContainerScreen<CourierAntMenu> {
     public static final ResourceLocation TEXTURE =
             ResourceLocation.fromNamespaceAndPath(MODID, "textures/gui/courier_ant.png");
     private static final int PANEL_W = 184;
     private static final int PANEL_H = 88;
+    /** Vanilla's chest texture: its lower part (176 x 96 at 0,126) is the player inventory. */
+    private static final ResourceLocation VANILLA_INVENTORY =
+            ResourceLocation.withDefaultNamespace("textures/gui/container/generic_54.png");
     private static final int INV_W = 176;
-    private static final int INV_H = 108;
-    private static final int INV_TEX_V = 120;
+    private static final int INV_H = 96;
+    private static final int INV_TEX_V = 126;
     private static final int BUTTON_X = 144;
     private static final int BUTTON_Y = 62;
     private static final int BUTTON_W = 22;
@@ -69,14 +72,14 @@ public class CourierAntScreen extends AbstractContainerScreen<CourierAntMenu> {
         boolean hover = overButton(mouseX, mouseY);
         g.blit(TEXTURE, leftPos + BUTTON_X, topPos + BUTTON_Y, hover ? 184 : BUTTON_X, BUTTON_Y, BUTTON_W, BUTTON_H,
                 256, 256);
-        g.blit(TEXTURE, leftPos + CourierAntMenu.INVENTORY_PANEL_X, topPos + CourierAntMenu.INVENTORY_PANEL_Y,
+        g.blit(VANILLA_INVENTORY, leftPos + CourierAntMenu.INVENTORY_PANEL_X, topPos + CourierAntMenu.INVENTORY_PANEL_Y,
                 0, INV_TEX_V, INV_W, INV_H, 256, 256);
     }
 
     @Override
     protected void renderLabels(GuiGraphics g, int mouseX, int mouseY) {
-        g.drawString(font, Component.translatable("gui.letitwalk_autopilot.courier_ant.inventory"),
-                CourierAntMenu.INVENTORY_PANEL_X + 8, CourierAntMenu.INVENTORY_PANEL_Y + 6, 0x505050, false);
+        g.drawString(font, playerInventoryTitle, CourierAntMenu.INVENTORY_PANEL_X + 8,
+                CourierAntMenu.INVENTORY_PANEL_Y + 3, 0x404040, false);
     }
 
     @Override

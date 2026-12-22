@@ -44,8 +44,8 @@ public final class Weapons {
             () -> new AmmoContainerBlock(BlockBehaviour.Properties.of().mapColor(MapColor.METAL).strength(3.0f)
                     .sound(SoundType.NETHERITE_BLOCK).requiresCorrectToolForDrops()));
 
-    public static final DeferredItem<BlockItem> AMMO_CONTAINER_ITEM =
-            AutopilotBlocks.ITEMS.registerSimpleBlockItem("ammo_container", AMMO_CONTAINER);
+    public static final DeferredItem<BlockItem> AMMO_CONTAINER_ITEM = AutopilotBlocks.ITEMS.register("ammo_container",
+            () -> new AmmoContainerItem(AMMO_CONTAINER.get(), new Item.Properties()));
 
     public static final Supplier<BlockEntityType<AmmoContainerBlockEntity>> AMMO_CONTAINER_BE =
             AutopilotBlocks.BLOCK_ENTITIES.register("ammo_container", () -> BlockEntityType.Builder.of(

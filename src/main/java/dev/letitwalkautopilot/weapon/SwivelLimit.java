@@ -22,10 +22,12 @@ import java.util.List;
 /**
  * One of a gun swivel's two angle limits, set like a Create motor's speed: a value box on the swivel's sides. A swivel
  * turning about a vertical axis has a Left and a Right limit; one turning about a horizontal axis has an Up and a Down
- * limit. Each is how far the turret may turn that way from how it was built, 0 to 180 degrees (180: no limit).
+ * limit. Each is how far the turret may turn that way from how it was built, 0 to 359 degrees (360: no limit).
  */
 public class SwivelLimit extends ScrollValueBehaviour {
-    public static final int MAX = 180;
+    public static final int MAX = 360;
+    /** Before 1.0.11 the most was 180, which meant no limit. */
+    private static final int OLD_MAX = 180;
     public static final BehaviourType<SwivelLimit> FIRST = new BehaviourType<>("swivel_limit_first");
     public static final BehaviourType<SwivelLimit> SECOND = new BehaviourType<>("swivel_limit_second");
 
@@ -76,12 +78,16 @@ public class SwivelLimit extends ScrollValueBehaviour {
     @Override
     public void write(CompoundTag nbt, HolderLookup.Provider registries, boolean clientPacket) {
         nbt.putInt(first ? "LimitFirst" : "LimitSecond", value);
+        nbt.putBoolean("LimitsTo360", true);
     }
 
     @Override
     public void read(CompoundTag nbt, HolderLookup.Provider registries, boolean clientPacket) {
         String key = first ? "LimitFirst" : "LimitSecond";
         value = nbt.contains(key) ? nbt.getInt(key) : MAX;
+        if (!nbt.getBoolean("LimitsTo360") && value >= OLD_MAX) {
+            value = MAX;   // saved when 180 meant free: keep it free
+        }
         setLabel(label(blockEntity.getBlockState(), first));
     }
 

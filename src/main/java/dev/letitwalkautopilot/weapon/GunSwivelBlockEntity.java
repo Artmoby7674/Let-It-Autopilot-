@@ -7,8 +7,6 @@ import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.physics.constraint.ConstraintJointAxis;
 import dev.ryanhcode.sable.api.physics.constraint.GenericConstraintConfiguration;
 import dev.ryanhcode.sable.api.physics.constraint.GenericConstraintHandle;
-import dev.ryanhcode.sable.api.physics.constraint.RotaryConstraintConfiguration;
-import dev.ryanhcode.sable.api.physics.constraint.RotaryConstraintHandle;
 import dev.ryanhcode.sable.api.physics.mass.MassData;
 import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
@@ -45,8 +43,22 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
     private BlockPos head;
     /** The aim angle around the swivel's axis, in radians; 0 is how it was built. */
     private double angle;
+    /**
+     * The turning joint: free about the swivel's axis, driven by a motor. Its zero is moved along with the turret (see
+     * {@link #zero}) so the motor's target always stays small, however many turns the turret makes.
+     */
     @Nullable
-    private RotaryConstraintHandle joint;
+    private GenericConstraintHandle joint;
+    /** The turret's angle (continuous, as {@link #angle}) at which the joint's own angle is 0. */
+    private double zero;
+    /** The turret's real angle, counted continuously across turns (NaN until measured). */
+    private double actualTurns = Double.NaN;
+    /** The last measured angle in -pi..pi, to count turns from. */
+    private double lastRaw;
+    /** Re-zero the joint once the turret is this far (radians) from its zero. */
+    private static final double REZERO = Math.PI / 4;
+    /** The motor's target never goes further than this from the joint's zero. */
+    private static final double MAX_MOTOR_TARGET = Math.PI / 3;
     /** Hard stops at the angle limits, so recoil or a push cannot swing the turret past them. */
     @Nullable
     private GenericConstraintHandle stop;
@@ -190,6 +202,7 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
         this.joint = null;
         removeStop();
         this.driven = Double.NaN;
+        this.actualTurns = Double.NaN;
         this.hold = 0;
         setChanged();
     }
@@ -203,6 +216,7 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
             joint = null;
             removeStop();
             driven = Double.NaN;
+            actualTurns = Double.NaN;
             hold = 0;
             if (++lostTicks > LOST_LIMIT) {
                 // The turret is gone: become a whole swivel again (it re-splits if something is built on it).
@@ -222,6 +236,16 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
         }
         Vector3d axis = new Vector3d(facing.getStepX(), facing.getStepY(), facing.getStepZ());
         boolean rebuilt = false;
+        // Where the turret really is, about the axis (0 = as built), counted across turns.
+        Quaterniond rel = new Quaterniond(parentSub.logicalPose().orientation()).conjugate()
+                .mul(partSub.logicalPose().orientation());
+        double raw = 2 * Math.atan2(rel.x * axis.x + rel.y * axis.y + rel.z * axis.z, rel.w);
+        if (Double.isNaN(actualTurns)) {
+            actualTurns = angle + wrap(raw - angle);   // just loaded or relinked: the turn nearest the aim
+        } else {
+            actualTurns += wrap(raw - lastRaw);
+        }
+        lastRaw = raw;
         if (joint == null || !joint.isValid()) {
             rebuilt = true;
             if (head == null || !isHead(server, head, facing)) {
@@ -232,16 +256,16 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
                     setChanged();
                 }
             }
-            BlockPos headPos = head == null ? partSub.getPlot().getCenterBlock() : head;
-            joint = container.physicsSystem().getPipeline().addConstraint(parentSub, partSub,
-                    new RotaryConstraintConfiguration(
-                            new Vector3d(worldPosition.getX() + 0.5, worldPosition.getY() + 0.5, worldPosition.getZ() + 0.5),
-                            new Vector3d(headPos.getX() + 0.5, headPos.getY() + 0.5, headPos.getZ() + 0.5),
-                            axis, new Vector3d(axis)));
+        }
+        if (rebuilt || Math.abs(actualTurns - zero) > REZERO) {
+            if (joint != null && joint.isValid()) {
+                joint.remove();
+            }
+            zero = actualTurns;
+            joint = buildJoint(container, parentSub, partSub, axis, zero);
             if (joint == null) {
                 return;
             }
-            joint.setContactsEnabled(false);
         }
         // Motor gains scale with the turret's inertia around the axis, so big and small turrets turn alike.
         MassData mass = partSub.getMassTracker();
@@ -253,20 +277,16 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
         double damping = AutopilotConfig.SPEC.isLoaded() ? AutopilotConfig.TURRET_DAMPING.get() : 30;
         updateStop(container, parentSub, partSub, axis, sign, rebuilt);
 
-        // Where the turret really is, about the axis (0 = as built), kept continuous with what the motor is given.
-        Quaterniond rel = new Quaterniond(parentSub.logicalPose().orientation()).conjugate()
-                .mul(partSub.logicalPose().orientation());
-        double actual = 2 * Math.atan2(rel.x * axis.x + rel.y * axis.y + rel.z * axis.z, rel.w);
         if (--weighTimer <= 0 || Double.isNaN(speed)) {
             weighTimer = 20;
             speed = turnSpeed(server, partSub);
         }
         if (Double.isNaN(driven)) {
-            driven = angle + wrap(actual - angle);   // just loaded or rebuilt: start from where it is
+            driven = actualTurns;   // just loaded or rebuilt: start from where it is
         }
         // Heavy turrets turn slowly: the motor's aim moves toward the wanted angle at the turret's speed.
         driven += Math.max(-speed, Math.min(speed, angle - driven));
-        double error = wrap(driven - actual);
+        double error = driven - actualTurns;
         if (Math.abs(angle - driven) < 1.0e-3 && Math.abs(error) < HOLD_WINDOW) {
             // Settled but pushed off the aim: lean a little further into the push until it sits on the aim.
             hold = Math.max(-MAX_HOLD, Math.min(MAX_HOLD, hold + error * HOLD_GAIN));
@@ -282,7 +302,33 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
         if (!Float.isInfinite(range[1]) && target > range[1]) {
             target = range[1];
         }
-        joint.setMotor(RotaryConstraintHandle.DEFAULT_AXIS, target, stiffness * inertia, damping * inertia, false, 0);
+        // The motor works in the joint's own angle (0 at its zero), kept small so it never wraps around.
+        double local = Math.max(-MAX_MOTOR_TARGET, Math.min(MAX_MOTOR_TARGET, target - zero));
+        joint.setMotor(ConstraintJointAxis.ANGULAR_X, local, stiffness * inertia, damping * inertia, false, 0);
+    }
+
+    /**
+     * A joint between body and turret at the swivel, free only about its axis, whose own angle is 0 when the turret is
+     * turned by {@code zeroAngle} from how it was built.
+     */
+    @Nullable
+    private GenericConstraintHandle buildJoint(ServerSubLevelContainer container, ServerSubLevel parentSub,
+                                               ServerSubLevel partSub, Vector3d axis, double zeroAngle) {
+        BlockPos headPos = head == null ? partSub.getPlot().getCenterBlock() : head;
+        Quaterniond frame = new Quaterniond().rotationTo(1, 0, 0, axis.x, axis.y, axis.z);
+        Quaterniond turned = new Quaterniond().rotationAxis(-zeroAngle, axis.x, axis.y, axis.z).mul(frame);
+        GenericConstraintHandle handle = container.physicsSystem().getPipeline().addConstraint(parentSub, partSub,
+                new GenericConstraintConfiguration(
+                        new Vector3d(worldPosition.getX() + 0.5, worldPosition.getY() + 0.5, worldPosition.getZ() + 0.5),
+                        new Vector3d(headPos.getX() + 0.5, headPos.getY() + 0.5, headPos.getZ() + 0.5),
+                        frame, turned,
+                        java.util.Set.of(ConstraintJointAxis.LINEAR_X, ConstraintJointAxis.LINEAR_Y,
+                                ConstraintJointAxis.LINEAR_Z, ConstraintJointAxis.ANGULAR_Y,
+                                ConstraintJointAxis.ANGULAR_Z)));
+        if (handle != null) {
+            handle.setContactsEnabled(false);
+        }
+        return handle;
     }
 
     /** Share of the remaining aim error added to the hold correction each tick (about a second to settle). */
@@ -321,8 +367,9 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
     private void updateStop(ServerSubLevelContainer container, ServerSubLevel parentSub, ServerSubLevel partSub,
                             Vector3d axis, double sign, boolean rebuilt) {
         float[] range = range(sign);
-        if (Float.isInfinite(range[0]) && Float.isInfinite(range[1])) {
-            removeStop();
+        if (Float.isInfinite(range[0]) && Float.isInfinite(range[1])
+                || Math.abs(range[0]) > Math.PI || Math.abs(range[1]) > Math.PI) {
+            removeStop();   // free, or past half a turn (a physics stop cannot hold that): the motor keeps to it
             return;
         }
         float lo = Float.isInfinite(range[0]) ? (float) -Math.PI : range[0];
@@ -406,6 +453,7 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
         joint = null;
         removeStop();
         driven = Double.NaN;
+        actualTurns = Double.NaN;
         hold = 0;
     }
 

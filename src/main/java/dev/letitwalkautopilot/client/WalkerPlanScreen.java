@@ -78,6 +78,75 @@ public final class WalkerPlanScreen extends Screen {
 
     // ---------------------------------------------------------------- layout
 
+    // walker_plan.png (512x256), see walker_plan_layout.txt next to it: each element's number, size and place.
+    private static GuiTextures.Sprite sprite(int u, int v, int w, int h) {
+        return new GuiTextures.Sprite(GuiTextures.WALKER_PLAN, 512, 256, u, v, w, h);
+    }
+
+    private static final GuiTextures.Sprite PANEL = sprite(0, 0, 220, 190);              // 1
+    private static final GuiTextures.Sprite TAB = sprite(224, 0, 98, 18);                // 2
+    private static final GuiTextures.Sprite TAB_HOVER = sprite(326, 0, 98, 18);          // 3
+    private static final GuiTextures.Sprite TAB_OPEN = sprite(224, 20, 98, 18);          // 4
+    private static final GuiTextures.Sprite ROW = sprite(224, 42, 134, 14);              // 5
+    private static final GuiTextures.Sprite REMOVE = sprite(362, 42, 60, 14);            // 6
+    private static final GuiTextures.Sprite REMOVE_HOVER = sprite(424, 42, 60, 14);      // 7
+    private static final GuiTextures.Sprite WIDE = sprite(224, 60, 196, 18);             // 8
+    private static final GuiTextures.Sprite WIDE_HOVER = sprite(224, 80, 196, 18);       // 9
+    private static final GuiTextures.Sprite HALF = sprite(224, 100, 98, 18);             // 10
+    private static final GuiTextures.Sprite HALF_HOVER = sprite(326, 100, 98, 18);       // 11
+    private static final GuiTextures.Sprite BOTTOM = sprite(224, 120, 100, 18);          // 12
+    private static final GuiTextures.Sprite BOTTOM_HOVER = sprite(326, 120, 100, 18);    // 13
+    private static final GuiTextures.Sprite FIELD = sprite(224, 140, 100, 16);           // 14
+    private static final GuiTextures.Sprite FIELD_TYPING = sprite(326, 140, 100, 16);    // 15
+    private static final GuiTextures.Sprite CHECK_OFF = sprite(224, 160, 10, 10);        // 16
+    private static final GuiTextures.Sprite CHECK_ON = sprite(236, 160, 10, 10);         // 17
+
+    /** A button drawn from the sheet: its normal or hover element (or "open" for the current tab), text on top. */
+    private class SheetButton extends Button {
+        private final GuiTextures.Sprite normal;
+        private final GuiTextures.Sprite hover;
+        private final java.util.function.BooleanSupplier open;
+        private final java.util.function.BooleanSupplier checked;
+
+        SheetButton(int x, int y, Component label, GuiTextures.Sprite normal, GuiTextures.Sprite hover,
+                    @org.jetbrains.annotations.Nullable java.util.function.BooleanSupplier open,
+                    @org.jetbrains.annotations.Nullable java.util.function.BooleanSupplier checked, OnPress press) {
+            super(x, y, normal.w(), normal.h(), label, press, DEFAULT_NARRATION);
+            this.normal = normal;
+            this.hover = hover;
+            this.open = open;
+            this.checked = checked;
+        }
+
+        @Override
+        protected void renderWidget(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+            GuiTextures.Sprite s = open != null && open.getAsBoolean() ? TAB_OPEN : isHoveredOrFocused() ? hover : normal;
+            s.draw(g, getX(), getY());
+            int textY = getY() + (getHeight() - 8) / 2;
+            int color = active ? COLOR_TEXT : COLOR_IDLE;
+            if (checked != null) {
+                (checked.getAsBoolean() ? CHECK_ON : CHECK_OFF).draw(g, getX() + 5, getY() + (getHeight() - 10) / 2);
+                g.drawString(font, getMessage(), getX() + 20, textY, color, false);
+            } else {
+                g.drawCenteredString(font, getMessage(), getX() + getWidth() / 2, textY, color);
+            }
+        }
+    }
+
+    /** A number field drawn from the sheet (its typing element while focused); the text sits 4 pixels in. */
+    private class SheetField extends EditBox {
+        SheetField(int x, int y) {
+            super(WalkerPlanScreen.this.font, x + 4, y, FIELD.w() - 8, FIELD.h(), Component.empty());
+            setBordered(false);
+        }
+
+        @Override
+        public void renderWidget(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+            (isFocused() ? FIELD_TYPING : FIELD).draw(g, getX() - 4, getY());
+            super.renderWidget(g, mouseX, mouseY, partialTick);
+        }
+    }
+
     private int left() {
         return this.width / 2 - PANEL_WIDTH / 2;
     }
@@ -96,30 +165,24 @@ public final class WalkerPlanScreen extends Screen {
         int tabWidth = (PANEL_WIDTH - 24) / 2;
         for (int i = 0; i < TAB_NAMES.length; i++) {
             final int index = i;
-            tabButtons[i] = addRenderableWidget(Button.builder(Component.literal(tabLabel(i)),
-                            b -> selectTab(index))
-                    .bounds(left + 8 + i * (tabWidth + 4), top + 6, tabWidth, 18)
-                    .build());
+            tabButtons[i] = addRenderableWidget(new SheetButton(left + 8 + i * (tabWidth + 4), top + 6,
+                    Component.literal(tabLabel(i)), TAB, TAB_HOVER, () -> tab == index, null, b -> selectTab(index)));
         }
 
         int listTop = top + CONTENT_TOP;
         for (int i = 0; i < VISIBLE_ROWS; i++) {
             final int row = i;
-            removeButtons[i] = addRenderableWidget(Button.builder(Component.literal("Remove"),
-                            b -> removeNode(patrolScroll + row))
-                    .bounds(left + PANEL_WIDTH - 10 - REMOVE_WIDTH, listTop + i * ROW_HEIGHT + 1, REMOVE_WIDTH, 14)
-                    .build());
+            removeButtons[i] = addRenderableWidget(new SheetButton(left + PANEL_WIDTH - 10 - REMOVE_WIDTH,
+                    listTop + i * ROW_HEIGHT + 1, Component.literal("Remove"), REMOVE, REMOVE_HOVER, null, null,
+                    b -> removeNode(patrolScroll + row)));
         }
         int half = (PANEL_WIDTH - 24) / 2;
-        addNodeButton = addRenderableWidget(Button.builder(Component.literal("Add here"),
-                        b -> addPlayerNode())
-                .bounds(left + 10, listTop + VISIBLE_ROWS * ROW_HEIGHT + 4,
-                        onPlaceInWorld == null ? PANEL_WIDTH - 20 : half, 18)
-                .build());
-        placeNodesButton = addRenderableWidget(Button.builder(Component.literal("Place in world"),
-                        b -> onPlacePressed())
-                .bounds(left + 14 + half, listTop + VISIBLE_ROWS * ROW_HEIGHT + 4, half, 18)
-                .build());
+        addNodeButton = addRenderableWidget(new SheetButton(left + 10, listTop + VISIBLE_ROWS * ROW_HEIGHT + 4,
+                Component.literal("Add here"), onPlaceInWorld == null ? WIDE : HALF,
+                onPlaceInWorld == null ? WIDE_HOVER : HALF_HOVER, null, null, b -> addPlayerNode()));
+        placeNodesButton = addRenderableWidget(new SheetButton(left + 14 + half,
+                listTop + VISIBLE_ROWS * ROW_HEIGHT + 4, Component.literal("Place in world"), HALF, HALF_HOVER, null,
+                null, b -> onPlacePressed()));
 
         int fieldTop = top + CONTENT_TOP;
         attackXBox = addRenderableWidget(numberBox(left + FIELD_X, fieldTop, working.attackX()));
@@ -128,24 +191,21 @@ public final class WalkerPlanScreen extends Screen {
                 working.attackRadius()));
         attackSecondsBox = addRenderableWidget(numberBox(left + FIELD_X, fieldTop + 3 * FIELD_ROW_HEIGHT,
                 working.attackSeconds()));
-        useAttackButton = addRenderableWidget(Button.builder(useAttackLabel(), b -> toggleAttack())
-                .bounds(left + 10, fieldTop + 4 * FIELD_ROW_HEIGHT, PANEL_WIDTH - 20, 18)
-                .build());
+        useAttackButton = addRenderableWidget(new SheetButton(left + 10, fieldTop + 4 * FIELD_ROW_HEIGHT,
+                useAttackLabel(), WIDE, WIDE_HOVER, null, working::hasAttack, b -> toggleAttack()));
 
         timeoutBox = addRenderableWidget(numberBox(left + FIELD_X, top + 140, working.timeoutSeconds()));
 
-        addRenderableWidget(Button.builder(Component.literal("Done"), b -> onDonePressed())
-                .bounds(left + 10, top + PANEL_HEIGHT - 24, FIELD_WIDTH, 18)
-                .build());
-        addRenderableWidget(Button.builder(Component.literal("Cancel"), b -> onClose())
-                .bounds(left + PANEL_WIDTH - 10 - FIELD_WIDTH, top + PANEL_HEIGHT - 24, FIELD_WIDTH, 18)
-                .build());
+        addRenderableWidget(new SheetButton(left + 10, top + PANEL_HEIGHT - 24, Component.literal("Done"), BOTTOM,
+                BOTTOM_HOVER, null, null, b -> onDonePressed()));
+        addRenderableWidget(new SheetButton(left + PANEL_WIDTH - 10 - FIELD_WIDTH, top + PANEL_HEIGHT - 24,
+                Component.literal("Cancel"), BOTTOM, BOTTOM_HOVER, null, null, b -> onClose()));
 
         applyTabVisibility();
     }
 
     private EditBox numberBox(int x, int y, int value) {
-        EditBox box = new EditBox(this.font, x, y, FIELD_WIDTH, FIELD_HEIGHT, Component.empty());
+        EditBox box = new SheetField(x, y);
         box.setMaxLength(MAX_NUMBER_CHARS);
         box.setFilter(s -> s.isEmpty() || s.equals("-") || s.matches("-?\\d{0,6}"));
         box.setValue(Integer.toString(value));
@@ -155,11 +215,11 @@ public final class WalkerPlanScreen extends Screen {
     // ---------------------------------------------------------------- tabs and state
 
     private String tabLabel(int index) {
-        return index == tab ? "> " + TAB_NAMES[index] + " <" : TAB_NAMES[index];
+        return TAB_NAMES[index];
     }
 
     private Component useAttackLabel() {
-        return Component.literal((working.hasAttack() ? "[X] " : "[ ] ") + "Use attack target");
+        return Component.literal("Use attack target");
     }
 
     private void selectTab(int index) {
@@ -284,11 +344,7 @@ public final class WalkerPlanScreen extends Screen {
         int left = left();
         int top = top();
         g.fill(0, 0, this.width, this.height, argb(0.5f, 0x000000));
-        g.fill(left, top, left + PANEL_WIDTH, top + PANEL_HEIGHT, argb(0.9f, COLOR_PANEL));
-        g.fill(left, top, left + PANEL_WIDTH, top + 1, argb(0.9f, COLOR_BORDER));
-        g.fill(left, top + PANEL_HEIGHT - 1, left + PANEL_WIDTH, top + PANEL_HEIGHT, argb(0.9f, COLOR_BORDER));
-        g.fill(left, top, left + 1, top + PANEL_HEIGHT, argb(0.9f, COLOR_BORDER));
-        g.fill(left + PANEL_WIDTH - 1, top, left + PANEL_WIDTH, top + PANEL_HEIGHT, argb(0.9f, COLOR_BORDER));
+        PANEL.draw(g, left, top);
     }
 
     private void drawPatrolRows(GuiGraphics g, int left, int top) {
@@ -307,7 +363,7 @@ public final class WalkerPlanScreen extends Screen {
             }
             int y = y0 + i * ROW_HEIGHT;
             int[] node = nodes.get(index);
-            g.fill(x, y, x + rowWidth, y + ROW_HEIGHT - 2, argb(0.9f, COLOR_BAR));
+            ROW.draw(g, x, y);
             g.drawString(this.font, node[0] + ", " + node[1], x + 4, y + 3, COLOR_TEXT, false);
         }
     }

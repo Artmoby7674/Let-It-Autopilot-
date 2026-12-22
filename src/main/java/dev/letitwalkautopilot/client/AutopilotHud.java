@@ -190,15 +190,12 @@ public final class AutopilotHud {
         int top = g.guiHeight() / 2 - PANEL_HEIGHT / 2;
         float a = openAmount;
 
-        g.fill(left, top, left + PANEL_WIDTH, top + PANEL_HEIGHT, argb(0.8f * a, COLOR_PANEL));
-        g.fill(left, top, left + PANEL_WIDTH, top + 1, argb(0.9f * a, COLOR_BORDER));
-        g.fill(left, top + PANEL_HEIGHT - 1, left + PANEL_WIDTH, top + PANEL_HEIGHT, argb(0.9f * a, COLOR_BORDER));
-        g.fill(left + TAB_COLUMN_WIDTH, top + 4, left + TAB_COLUMN_WIDTH + 1, top + PANEL_HEIGHT - 4,
-                argb(0.6f * a, COLOR_DIVIDER));
+        // autopilot_hud.png: the panel (196x74) at 0,0; the tab bar (72x12) at 0,80; the option bar (106x12) at 0,96.
+        GuiTextures.blit(g, GuiTextures.AUTOPILOT_HUD, left, top, 0, 0, PANEL_WIDTH, PANEL_HEIGHT, a);
 
         int listTop = top + (PANEL_HEIGHT - VISIBLE_ROWS * ROW_HEIGHT) / 2;
-        drawList(g, mc, left + 4, listTop, TAB_COLUMN_WIDTH - 8, TAB_NAMES, tabScroll, tab, a);
-        drawList(g, mc, left + TAB_COLUMN_WIDTH + 6, listTop, PANEL_WIDTH - TAB_COLUMN_WIDTH - 10,
+        drawList(g, mc, left + 4, listTop, TAB_COLUMN_WIDTH - 8, 80, TAB_NAMES, tabScroll, tab, a);
+        drawList(g, mc, left + TAB_COLUMN_WIDTH + 6, listTop, PANEL_WIDTH - TAB_COLUMN_WIDTH - 10, 96,
                 options(), optionScroll, selectedOption(), a);
     }
 
@@ -206,10 +203,10 @@ public final class AutopilotHud {
      * A smooth-scrolling list. The centred row is highlighted; rows further from the centre
      * fade out, and rows beyond the visible window are not drawn.
      */
-    private static void drawList(GuiGraphics g, Minecraft mc, int x, int y, int width,
+    private static void drawList(GuiGraphics g, Minecraft mc, int x, int y, int width, int barV,
                                  String[] items, float scroll, int selected, float a) {
         int centreY = y + ((VISIBLE_ROWS - 1) / 2) * ROW_HEIGHT;
-        g.fill(x, centreY - 1, x + width, centreY + ROW_HEIGHT - 1, argb(0.9f * a, COLOR_BAR));
+        GuiTextures.blit(g, GuiTextures.AUTOPILOT_HUD, x, centreY - 1, 0, barV, width, ROW_HEIGHT, a);
         for (int i = 0; i < items.length; i++) {
             float offset = i - scroll;
             float distance = Math.abs(offset);

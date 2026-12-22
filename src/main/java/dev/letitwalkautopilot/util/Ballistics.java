@@ -10,10 +10,11 @@ public final class Ballistics {
     public static final double DRAG = 0.99;
     public static final double GRAVITY = 0.05;
     /**
-     * WariumCE shells keep a little more of their speed than arrows: 99.1% a tick, measured in game (artillery and
-     * battle cannon shots from 10 to 55 degrees, within about 1% of the predicted range).
+     * WariumCE shells are Minecraft arrows underneath and fly exactly like them: 99% of their speed kept a tick (60%
+     * in water), then a fall of 0.05. Nothing in Warium or this pack's mods changes that. (An earlier in-game fit gave
+     * 99.1%, which put long shots about 8% too far: a near-maximum battle cannon shot landed 150-180 m short.)
      */
-    public static final double WARIUM_DRAG = 0.991;
+    public static final double WARIUM_DRAG = DRAG;
     private static final int MAX_TICKS = 1200;
     private static final int TRIES = 6;
 

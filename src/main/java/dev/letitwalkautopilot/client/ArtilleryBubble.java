@@ -224,9 +224,10 @@ public final class ArtilleryBubble {
         label(camera, projection, sph(c, bar, elevation, out * 1.6 * s),
                 String.format(Locale.ROOT, "%+05.1f°", elevation), out, 0, 0xFFFFFFFF);
 
-        // Where the shell lands: its distance and its X and Z, under the bearing.
+        // Where the shell lands, under the bearing: its X and Z, and under those its distance.
         Vec3 landing = AimCrosshair.artilleryLanding();
         String line;
+        String distance = null;
         switch (AimCrosshair.prediction()) {
             case MOVING -> line = "- - -";
             case CALCULATING -> line = LOADING[(int) (System.currentTimeMillis() / 250 % LOADING.length)];
@@ -237,13 +238,18 @@ public final class ArtilleryBubble {
                 }
                 double range = Math.sqrt((landing.x - muzzle.x) * (landing.x - muzzle.x)
                         + (landing.z - muzzle.z) * (landing.z - muzzle.z));
-                line = String.format(Locale.ROOT, "%s%d m   X %d  Z %d",
-                        AimCrosshair.artilleryEstimated() ? "~" : "", Math.round(range), (int) Math.floor(landing.x),
+                line = String.format(Locale.ROOT, "X %d  Z %d", (int) Math.floor(landing.x),
                         (int) Math.floor(landing.z));
+                distance = String.format(Locale.ROOT, "%s%d m", AimCrosshair.artilleryEstimated() ? "~" : "",
+                        Math.round(range));
             }
             default -> line = "- - -";
         }
-        label(camera, projection, cyl(c, bearing, ring - (MAJOR + 0.4) * s), line, 0, 2, TEXT_GRAY);
+        Vec3 under = cyl(c, bearing, ring - (MAJOR + 0.4) * s);
+        label(camera, projection, under, line, 0, 2, TEXT_GRAY);
+        if (distance != null) {
+            label(camera, projection, under, distance, 0, 3, TEXT_GRAY);
+        }
     }
 
     /** A spot in the camera's clip space (w: its distance in front of the camera). */

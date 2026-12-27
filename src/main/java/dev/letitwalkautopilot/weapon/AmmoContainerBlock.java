@@ -1,5 +1,7 @@
 package dev.letitwalkautopilot.weapon;
 
+import com.simibubi.create.api.packager.InventoryIdentifier;
+import com.simibubi.create.content.equipment.wrench.IWrenchable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
@@ -11,6 +13,7 @@ import net.minecraft.world.ItemInteractionResult;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.BlockPlaceContext;
+import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.EntityBlock;
@@ -22,6 +25,7 @@ import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.BooleanProperty;
 import net.minecraft.world.level.block.state.properties.EnumProperty;
+import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.phys.BlockHitResult;
 import net.neoforged.neoforge.items.IItemHandler;
 import net.neoforged.neoforge.items.ItemHandlerHelper;
@@ -42,7 +46,7 @@ import java.util.Set;
  * 2x2 layer (see AmmoContainerItem).
  * Each block holds its own slots; the merged container shows them as one inventory.
  */
-public class AmmoContainerBlock extends Block implements EntityBlock {
+public class AmmoContainerBlock extends Block implements EntityBlock, IWrenchable {
     /** The way the container's back end (the one with the red dot) faces: toward whoever placed it. */
     public static final net.minecraft.world.level.block.state.properties.DirectionProperty FACING =
             BlockStateProperties.HORIZONTAL_FACING;
@@ -104,6 +108,9 @@ public class AmmoContainerBlock extends Block implements EntityBlock {
         // Only a new single block looks for a container to join; merged blocks being moved keep their place.
         if (!level.isClientSide && !oldState.is(this) && single(state) && !placingLayer) {
             merge(level, pos);
+        } else if (!level.isClientSide && !oldState.is(this) && !single(state)) {
+            // Set down by a contraption, perhaps turned on its side: checked once the whole container is there.
+            level.scheduleTick(pos, this, 2);
         }
     }
 
@@ -142,6 +149,7 @@ public class AmmoContainerBlock extends Block implements EntityBlock {
                 merge(level, p);
             }
         }
+        updateComparators(level, left);
     }
 
     @Override
@@ -180,29 +188,55 @@ public class AmmoContainerBlock extends Block implements EntityBlock {
             }
             if (stored == 0) {
                 player.displayClientMessage(Component.translatable("message.letitwalk_autopilot.ammo_container.full"), true);
-            } else {
-                report(level, pos, player);
             }
         }
         return ItemInteractionResult.sidedSuccess(level.isClientSide);
     }
 
     @Override
-    protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player,
-                                               BlockHitResult hit) {
+    protected boolean hasAnalogOutputSignal(BlockState state) {
+        return true;
+    }
+
+    /** How full the whole container is, whichever of its blocks is read. */
+    @Override
+    protected int getAnalogOutputSignal(BlockState state, Level level, BlockPos pos) {
+        return ItemHandlerHelper.calcRedstoneFromInventory(inventory(level, pos));
+    }
+
+    static void updateComparators(Level level, List<BlockPos> blocks) {
+        for (BlockPos p : blocks) {
+            level.updateNeighbourForOutputSignal(p, level.getBlockState(p).getBlock());
+        }
+    }
+
+    /**
+     * A wrench on the top or bottom turns the container: a quarter turn if it still fits the same spot, else end for
+     * end. (Sneaking picks the clicked block up, as with any Create block.)
+     */
+    @Override
+    public InteractionResult onWrenched(BlockState state, UseOnContext context) {
+        if (context.getClickedFace().getAxis().isHorizontal()) {
+            return InteractionResult.PASS;
+        }
+        Level level = context.getLevel();
         if (!level.isClientSide) {
-            report(level, pos, player);
+            List<BlockPos> blocks = structure(level, context.getClickedPos());
+            BoundingBox box = bounds(blocks);
+            Direction facing = state.getValue(FACING);
+            shape(level, blocks, box.getXSpan() == box.getZSpan() ? facing.getClockWise() : facing.getOpposite());
+            IWrenchable.playRotateSound(level, context.getClickedPos());
         }
         return InteractionResult.sidedSuccess(level.isClientSide);
     }
 
-    private static void report(Level level, BlockPos pos, Player player) {
-        IItemHandler inv = inventory(level, pos);
-        int count = 0;
-        for (int i = 0; i < inv.getSlots(); i++) {
-            count += inv.getStackInSlot(i).getCount();
-        }
-        player.displayClientMessage(Component.translatable("message.letitwalk_autopilot.ammo_container.count", count), true);
+    private static BoundingBox bounds(List<BlockPos> blocks) {
+        return BoundingBox.encapsulatingPositions(blocks).orElseThrow();
+    }
+
+    /** Tells Create's stock network that all blocks of a container are the same inventory, so it is counted once. */
+    static InventoryIdentifier identify(Level level, BlockPos pos) {
+        return new InventoryIdentifier.Bounds(bounds(structure(level, pos)));
     }
 
     /** The whole container's slots, as one inventory. */
@@ -354,7 +388,7 @@ public class AmmoContainerBlock extends Block implements EntityBlock {
             }
         }
         if (best != null) {
-            shape(level, pos, best, bestAxis);
+            shape(level, best, facing(level, pos, best, bestAxis));
         }
     }
 
@@ -383,8 +417,9 @@ public class AmmoContainerBlock extends Block implements EntityBlock {
         return true;
     }
 
-    /** Sets the states of a container filling this box. */
-    private void shape(Level level, BlockPos pos, List<BlockPos> blocks, Direction.Axis axis) {
+    /** Sets the states of a container filling this box, its back end toward {@code facing}. */
+    private void shape(Level level, List<BlockPos> blocks, Direction facing) {
+        Direction.Axis axis = facing.getAxis();
         int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
         int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
         for (BlockPos p : blocks) {
@@ -392,7 +427,6 @@ public class AmmoContainerBlock extends Block implements EntityBlock {
             maxX = Math.max(maxX, p.getX()); maxY = Math.max(maxY, p.getY()); maxZ = Math.max(maxZ, p.getZ());
         }
         int dx = maxX - minX + 1, dy = maxY - minY + 1, dz = maxZ - minZ + 1;
-        Direction facing = facing(level, pos, blocks, axis);
         for (BlockPos p : blocks) {
             BlockState state = level.getBlockState(p);
             // The models are drawn with the back (red dot) at +Z and turned to face FACING; their +X side,
@@ -409,6 +443,7 @@ public class AmmoContainerBlock extends Block implements EntityBlock {
             }
             level.invalidateCapabilities(p);
         }
+        updateComparators(level, blocks);
     }
 
     /** How far p is along a direction, from the box's opposite side. */

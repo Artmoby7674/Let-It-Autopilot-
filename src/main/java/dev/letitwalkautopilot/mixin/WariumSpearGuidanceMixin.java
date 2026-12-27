@@ -1,5 +1,6 @@
 package dev.letitwalkautopilot.mixin;
 
+import dev.letitwalkautopilot.weapon.MissileWarnings;
 import dev.letitwalkautopilot.weapon.PilotLock;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.sublevel.SubLevel;
@@ -11,6 +12,7 @@ import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -35,6 +37,18 @@ public abstract class WariumSpearGuidanceMixin {
         if (missile == null || !(world instanceof ServerLevel level)) {
             return;
         }
+        letitwalkAutopilot$fill(level, missile);
+        MissileWarnings.jamBegin(level, missile);   // last: it bends the target just filled in
+    }
+
+    @Inject(method = "execute", at = @At("TAIL"))
+    private static void letitwalkAutopilot$unjam(LevelAccessor world, double x, double y, double z, Entity missile,
+                                                 CallbackInfo ci) {
+        MissileWarnings.jamEnd();
+    }
+
+    @Unique
+    private static void letitwalkAutopilot$fill(ServerLevel level, Entity missile) {
         CompoundTag data = missile.getPersistentData();
         BlockPos hardpoint = BlockPos.containing(data.getDouble("LX"), data.getDouble("LY"), data.getDouble("LZ"));
         Vec3[] guide = PilotLock.guidance(level, hardpoint);

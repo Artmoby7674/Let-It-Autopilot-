@@ -23,7 +23,14 @@
     "WariumPulseFireMixin",
     "WariumCannonRecoilMixin",
     "WariumSpearGuidanceMixin",
-    "WariumMissileGuidanceMixin"
+    "WariumMissileGuidanceMixin",
+    "WariumLargeRadarMissileMixin",
+    "BoilerShareMixin",
+    "TankShareTooltipMixin",
+    "WalkerGearMixin",
+    "WalkerSteamCoreMixin",
+    "WalkerSteamFuelMixin",
+    "WalkerSteamMessageMixin"
   ],
   "injectors": {
     "defaultRequire": 0
@@ -38,6 +45,8 @@
     "CreativeTabSectionMixin",
     "LegJointRendererAxisMixin",
     "SableCameraUnlockMixin",
-    "ConfigToggleColorMixin"
+    "ConfigToggleColorMixin",
+    "GearHudSteamMixin",
+    "PilotGearMixin"
   ]
 }

@@ -298,6 +298,21 @@ public final class PilotLock {
         return auto == null ? null : new Vec3[]{auto, Vec3.ZERO};
     }
 
+    /** A lock somebody holds: its key (a walker's root structure or a controller user's id), who, and on what. */
+    record Held(UUID key, UUID pilot, @Nullable UUID sub, @Nullable Entity entity) {
+    }
+
+    /** Every lock held in {@code level} (for the warnings its targets get, see MissileWarnings). */
+    static java.util.List<Held> held(ServerLevel level) {
+        java.util.List<Held> out = new java.util.ArrayList<>();
+        LOCKS.forEach((key, lock) -> {
+            if (lock.level == level && lock.point != null) {
+                out.add(new Held(key, lock.pilot, lock.sub, lock.entity == null ? null : level.getEntity(lock.entity)));
+            }
+        });
+        return out;
+    }
+
     /** Lets go of the walker's lock, if it has one. */
     static void drop(ServerLevel level, WalkerCoreBlockEntity core, ServerPlayer pilot) {
         UUID root = rootOf(level, core);

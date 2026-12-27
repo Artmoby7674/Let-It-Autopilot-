@@ -45,7 +45,30 @@ public final class Weapons {
             AutopilotBlocks.BLOCK_ENTITIES.register("ammo_container", () -> BlockEntityType.Builder.of(
                     AmmoContainerBlockEntity::new, AMMO_CONTAINER.get()).build(null));
 
+    private static final net.neoforged.neoforge.registries.DeferredRegister<com.simibubi.create.api.contraption.storage.item.MountedItemStorageType<?>>
+            STORAGE_TYPES = net.neoforged.neoforge.registries.DeferredRegister.create(
+                    com.simibubi.create.api.registry.CreateRegistries.MOUNTED_ITEM_STORAGE_TYPE, "letitwalk_autopilot");
+
+    /** An ammo container's slots on a moving Create contraption. */
+    public static final Supplier<AmmoContainerMountedStorage.Type> AMMO_CONTAINER_STORAGE =
+            STORAGE_TYPES.register("ammo_container", AmmoContainerMountedStorage.Type::new);
+
     private Weapons() {
+    }
+
+    public static void register(net.neoforged.bus.api.IEventBus modBus) {
+        STORAGE_TYPES.register(modBus);
+    }
+
+    /** Create's own lists of blocks: storage that works on contraptions, and inventories spread over many blocks. */
+    @net.neoforged.bus.api.SubscribeEvent
+    public static void onCommonSetup(net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent event) {
+        event.enqueueWork(() -> {
+            com.simibubi.create.api.contraption.storage.item.MountedItemStorageType.REGISTRY.register(
+                    AMMO_CONTAINER.get(), AMMO_CONTAINER_STORAGE.get());
+            com.simibubi.create.api.packager.InventoryIdentifier.REGISTRY.register(AMMO_CONTAINER.get(),
+                    (level, state, face) -> AmmoContainerBlock.identify(level, face.getPos()));
+        });
     }
 
     /** Touching this class registers its entries; call before the registers are added to the mod bus. */

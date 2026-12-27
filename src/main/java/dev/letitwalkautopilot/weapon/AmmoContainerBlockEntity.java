@@ -12,15 +12,26 @@ import net.neoforged.neoforge.items.ItemStackHandler;
 public class AmmoContainerBlockEntity extends BlockEntity {
     public static final int SLOTS = 8;
 
-    private final ItemStackHandler items = new ItemStackHandler(SLOTS) {
+    /** A block's worth of slots that only take walker ammo. */
+    static class Slots extends ItemStackHandler {
+        Slots() {
+            super(SLOTS);
+        }
+
         @Override
         public boolean isItemValid(int slot, ItemStack stack) {
             return stack.is(Weapons.WALKER_AMMO);
         }
+    }
 
+    private final ItemStackHandler items = new Slots() {
         @Override
         protected void onContentsChanged(int slot) {
             setChanged();
+            // Comparators on any block of the container read all of it.
+            if (level != null && !level.isClientSide) {
+                AmmoContainerBlock.updateComparators(level, AmmoContainerBlock.structure(level, worldPosition));
+            }
         }
     };
 

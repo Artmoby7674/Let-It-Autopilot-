@@ -23,6 +23,10 @@ public final class AutopilotConfig {
     public static final ModConfigSpec.DoubleValue RIGHTING_STRENGTH;
     public static final ModConfigSpec.BooleanValue FREEZE_PARKED_LEGS;
     public static final ModConfigSpec.BooleanValue HANGING_LIMB_SWING;
+    public static final ModConfigSpec.BooleanValue STEAM_BOOST;
+    public static final ModConfigSpec.DoubleValue STEAM_BOOST_SPEED;
+    public static final ModConfigSpec.IntValue STEAM_BOOST_MAX_LEVEL;
+    public static final ModConfigSpec.IntValue STEAM_BOOST_FULL_MASS;
     public static final ModConfigSpec.IntValue MAX_TURRET_BLOCKS;
     public static final ModConfigSpec.DoubleValue CANNON_RECOIL;
     public static final ModConfigSpec.DoubleValue TURRET_STIFFNESS;
@@ -38,6 +42,7 @@ public final class AutopilotConfig {
     public static final ModConfigSpec.IntValue ANT_SEARCH_RADIUS;
     public static final ModConfigSpec.IntValue ANT_DELIVERY_RANGE;
     public static final ModConfigSpec.DoubleValue ANT_SPEED;
+    public static final ModConfigSpec.BooleanValue CREATE_RADAR_MISSILES;
 
     static {
         ModConfigSpec.Builder b = new ModConfigSpec.Builder();
@@ -93,6 +98,16 @@ public final class AutopilotConfig {
         HANGING_LIMB_SWING = b.comment("A leg hanging free (not touching the ground) swings under its own weight when the",
                         "body speeds up, slows down or turns.")
                 .define("hangingLimbSwing", true);
+        STEAM_BOOST = b.comment("A heated Create boiler against the back of a Walker Core unlocks a sixth gear. The core takes",
+                        "its own share of the boiler's levels, like a steam engine does, and cannot use lava (jet feet,",
+                        "jet mounts) while it runs on steam.")
+                .define("steamBoost", true);
+        STEAM_BOOST_SPEED = b.comment("How fast gear 6 is. Let it Walk's gear 5 is 5.5.")
+                .defineInRange("steamBoostSpeed", 7.5, 5.5, 15.0);
+        STEAM_BOOST_MAX_LEVEL = b.comment("Boiler levels the heaviest walkers need for gear 6 (a boiler goes up to 18).")
+                .defineInRange("steamBoostMaxLevel", 9, 1, 18);
+        STEAM_BOOST_FULL_MASS = b.comment("Weight at which a walker needs steamBoostMaxLevel. Lighter walkers need fewer levels.")
+                .defineInRange("steamBoostFullMass", 5600, 1, 1_000_000);
         b.pop();
 
         b.push("weapons");
@@ -141,6 +156,14 @@ public final class AutopilotConfig {
                 .defineInRange("deliveryRange", 64, 8, 256);
         ANT_SPEED = b.comment("Courier Ant walking speed, in blocks per tick (0.12 is about 2.4 blocks a second).")
                 .defineInRange("speed", 0.12, 0.02, 0.5);
+        b.pop();
+
+        b.push("compat");
+        CREATE_RADAR_MISSILES = b.comment("With Create: Radars and WariumCE installed: vehicles that lock onto yours, and whoever",
+                        "launches a guided Warium missile at it, show up on its Radar Warning Receiver and set off",
+                        "its alarm. A Directional Jammer aimed at them throws off their radar-guided missiles (radar",
+                        "spear, large radar missile). Heat seekers and laser-guided missiles ignore the jammer.")
+                .define("createRadarMissiles", true);
         b.pop();
 
         SPEC = b.build();

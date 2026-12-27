@@ -209,6 +209,11 @@ public final class WalkerGuns {
         return aim.point();
     }
 
+    /** Root structures of the walkers whose guns are aimed at something now. */
+    static Set<UUID> aiming() {
+        return Set.copyOf(TARGETS.keySet());
+    }
+
     // ---------------------------------------------------------------- targets
 
     @Nullable

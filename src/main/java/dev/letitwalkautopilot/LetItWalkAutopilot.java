@@ -20,6 +20,7 @@ public final class LetItWalkAutopilot {
 
     public LetItWalkAutopilot(IEventBus modBus, ModContainer container) {
         dev.letitwalkautopilot.weapon.Weapons.init();
+        dev.letitwalkautopilot.weapon.Weapons.register(modBus);
         if (net.neoforged.fml.ModList.get().isLoaded("createbigcannons")) {
             dev.letitwalkautopilot.compat.cbc.AioShell.register(modBus);
             if (net.neoforged.fml.loading.FMLEnvironment.dist.isClient()) {

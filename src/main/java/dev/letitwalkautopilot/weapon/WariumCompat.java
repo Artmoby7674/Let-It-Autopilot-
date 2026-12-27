@@ -282,13 +282,27 @@ public final class WariumCompat {
         BoundingBox3ic box = sub.getPlot().getBoundingBox();
         for (BlockPos p : BlockPos.betweenClosed(box.minX(), box.minY(), box.minZ(), box.maxX(), box.maxY(), box.maxZ())) {
             BlockState state = level.getBlockState(p);
-            if (!state.isAir() && (reloadTicks(state) >= 0 || loads(state) != null)) {
+            if (!state.isAir() && (reloadTicks(state) >= 0 || loads(state) != null || state.is(HARDPOINT))) {
                 found.add(p.immutable());
             }
         }
         WEAPONS.put(id, found);
         SCANNED.put(id, now);
         return found;
+    }
+
+    /** Whether a vehicle (its turrets included) has a loaded missile hardpoint or a Spear rocket pod. */
+    static boolean carriesMissiles(ServerLevel level, SubLevel root) {
+        for (SubLevel part : parts(level, root)) {
+            for (BlockPos p : weapons(level, part)) {
+                BlockState state = level.getBlockState(p);
+                if (state.is(MISSILE) || state.is(HARDPOINT) && !net.minecraft.core.registries.BuiltInRegistries.BLOCK
+                        .getKey(state.getBlock()).getPath().startsWith("empty_")) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** How long a gun waits once empty, or -1 if the block isn't a Warium gun this knows. */

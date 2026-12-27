@@ -17,5 +17,6 @@ public abstract class WalkerPilotMixin {
                                                  CallbackInfo ci) {
         WalkerPilots.heard(core, player);
         dev.letitwalkautopilot.weapon.PilotBindings.heard(msg, player);
+        dev.letitwalkautopilot.steam.SteamBoost.heard(core, player);
     }
 }

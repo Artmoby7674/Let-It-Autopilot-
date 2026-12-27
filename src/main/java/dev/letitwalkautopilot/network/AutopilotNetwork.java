@@ -30,13 +30,15 @@ public final class AutopilotNetwork {
     }
 
     public static void register(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar("5");   // bump whenever a payload is added or changes shape
+        PayloadRegistrar registrar = event.registrar("6");   // bump whenever a payload is added or changes shape
         registrar.playToServer(SetConfigPayload.TYPE, SetConfigPayload.CODEC, AutopilotNetwork::handleSetConfig);
         registrar.playToServer(SavePlanPayload.TYPE, SavePlanPayload.CODEC, AutopilotNetwork::handleSavePlan);
         registrar.playToClient(GunSightPayload.TYPE, GunSightPayload.CODEC,
                 (payload, context) -> context.enqueueWork(() -> GunSight.receive(payload)));
         registrar.playToClient(PilotBindingsPayload.TYPE, PilotBindingsPayload.CODEC,
                 (payload, context) -> context.enqueueWork(() -> PilotBindingsClient.receive(payload)));
+        registrar.playToClient(SteamPayload.TYPE, SteamPayload.CODEC,
+                (payload, context) -> context.enqueueWork(() -> SteamClient.receive(payload)));
         registrar.playToClient(WeaponListPayload.TYPE, WeaponListPayload.CODEC,
                 (payload, context) -> context.enqueueWork(() -> WeaponListClient.receive(payload)));
         registrar.playToServer(WeaponFirePayload.TYPE, WeaponFirePayload.CODEC,
@@ -117,6 +119,30 @@ public final class AutopilotNetwork {
                         ByteBufCodecs.VAR_INT.decode(buf), VEC3.decode(buf), VEC3.decode(buf), RAYS.decode(buf),
                         ARCS.decode(buf), ByteBufCodecs.BOOL.decode(buf), OWN.decode(buf),
                         ByteBufCodecs.BOOL.decode(buf)));
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    /**
+     * The steam boost of the walker being piloted: whether the server allows it, whether gear 6 is open, whether a
+     * boiler feeds the core, the boiler levels the core needs and those left for it, and the pressure (0-100).
+     */
+    public record SteamPayload(boolean enabled, boolean open, boolean boiler, int needed, int free, int pressure)
+            implements CustomPacketPayload {
+        public static final Type<SteamPayload> TYPE =
+                new Type<>(ResourceLocation.fromNamespaceAndPath(MODID, "steam_boost"));
+
+        public static final StreamCodec<ByteBuf, SteamPayload> CODEC = StreamCodec.composite(
+                ByteBufCodecs.BOOL, SteamPayload::enabled,
+                ByteBufCodecs.BOOL, SteamPayload::open,
+                ByteBufCodecs.BOOL, SteamPayload::boiler,
+                ByteBufCodecs.VAR_INT, SteamPayload::needed,
+                ByteBufCodecs.VAR_INT, SteamPayload::free,
+                ByteBufCodecs.VAR_INT, SteamPayload::pressure,
+                SteamPayload::new);
 
         @Override
         public Type<? extends CustomPacketPayload> type() {

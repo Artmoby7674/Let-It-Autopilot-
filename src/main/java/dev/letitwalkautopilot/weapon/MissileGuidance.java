@@ -57,6 +57,13 @@ public final class MissileGuidance {
     private MissileGuidance() {
     }
 
+    /** The root structure of the vehicle a missile came out of, or null. */
+    @Nullable
+    static UUID launchedFrom(Entity missile) {
+        CompoundTag data = missile.getPersistentData();
+        return data.hasUUID(FROM) ? data.getUUID(FROM) : null;
+    }
+
     @SubscribeEvent
     public static void onJoin(EntityJoinLevelEvent event) {
         Entity e = event.getEntity();

@@ -27,6 +27,7 @@ public final class AutopilotConfig {
     public static final ModConfigSpec.DoubleValue STEAM_BOOST_SPEED;
     public static final ModConfigSpec.IntValue STEAM_BOOST_MAX_LEVEL;
     public static final ModConfigSpec.IntValue STEAM_BOOST_FULL_MASS;
+    public static final ModConfigSpec.BooleanValue STEAM_EFFECTS;
     public static final ModConfigSpec.IntValue MAX_TURRET_BLOCKS;
     public static final ModConfigSpec.DoubleValue CANNON_RECOIL;
     public static final ModConfigSpec.DoubleValue TURRET_STIFFNESS;
@@ -37,6 +38,8 @@ public final class AutopilotConfig {
     public static final ModConfigSpec.DoubleValue LIGHT_RELOAD_SECONDS;
     public static final ModConfigSpec.DoubleValue HEAVY_RELOAD_SECONDS;
     public static final ModConfigSpec.DoubleValue MISSILE_RELOAD_SECONDS;
+    public static final ModConfigSpec.BooleanValue CANNON_AUTO_LOAD;
+    public static final ModConfigSpec.DoubleValue CANNON_RELOAD_SECONDS;
     public static final ModConfigSpec.BooleanValue SHELL_CHUNK_LOADING;
     public static final ModConfigSpec.IntValue SHELL_MAX_DISTANCE;
     public static final ModConfigSpec.IntValue ANT_SEARCH_RADIUS;
@@ -108,6 +111,8 @@ public final class AutopilotConfig {
                 .defineInRange("steamBoostMaxLevel", 9, 1, 18);
         STEAM_BOOST_FULL_MASS = b.comment("Weight at which a walker needs steamBoostMaxLevel. Lighter walkers need fewer levels.")
                 .defineInRange("steamBoostFullMass", 5600, 1, 1_000_000);
+        STEAM_EFFECTS = b.comment("Leg hinges and swivels puff steam while a walker walks in gear 6, and hiss when it stops.")
+                .define("steamEffects", true);
         b.pop();
 
         b.push("weapons");
@@ -140,6 +145,11 @@ public final class AutopilotConfig {
                 .defineInRange("heavyReloadSeconds", 0.0, 0.0, 600.0);
         MISSILE_RELOAD_SECONDS = b.comment("Seconds before an empty Spear rocket pod is reloaded.")
                 .defineInRange("missileReloadSeconds", 0.0, 0.0, 600.0);
+        CANNON_AUTO_LOAD = b.comment("Create Big Cannons cannons on a vehicle load themselves with AIO Shells from its ammo",
+                        "containers, and are fired from the weapon list (no cannon mount needed).")
+                .define("cannonAutoLoad", true);
+        CANNON_RELOAD_SECONDS = b.comment("Seconds an empty Create Big Cannons cannon takes to load itself.")
+                .defineInRange("cannonReloadSeconds", 5.0, 0.0, 600.0);
         SHELL_CHUNK_LOADING = b.comment("Keep the chunks under flying long-range shells loaded, so they keep flying past loaded",
                         "terrain and land there (the entity tag letitwalk_autopilot:long_range_shells: WariumCE artillery",
                         "and battle cannon shells). Each shot loads, and may generate, a strip of chunks along its path.")

@@ -19,8 +19,8 @@ public final class BoundClickGuard {
 
     @SubscribeEvent
     public static void onLeftClickBlock(PlayerInteractEvent.LeftClickBlock event) {
-        if (event.getLevel().isClientSide() && PilotInput.isActive()
-                && (PilotBindingsClient.bound(1) || WeaponSelect.armed())) {
+        if (event.getLevel().isClientSide()
+                && (PilotInput.isActive() && PilotBindingsClient.bound(1) || WeaponSelect.armed())) {
             event.setCanceled(true);
         }
     }

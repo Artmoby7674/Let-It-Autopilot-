@@ -118,13 +118,26 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
      * itself sits on); Default when no loaded swivel turns it.
      */
     static GunType typeOf(java.util.UUID part) {
+        java.lang.ref.WeakReference<GunSwivelBlockEntity> known = TURNS.get(part);
+        GunSwivelBlockEntity last = known == null ? null : known.get();
+        if (last != null && part.equals(last.turret) && !last.isRemoved()) {
+            return last.gunType();
+        }
         for (GunSwivelBlockEntity s : LOADED) {
             if (part.equals(s.turret) && !s.isRemoved()) {
+                if (TURNS.size() > 1024) {
+                    TURNS.clear();
+                }
+                TURNS.put(part, new java.lang.ref.WeakReference<>(s));
                 return s.gunType();
             }
         }
         return GunType.DEFAULT;
     }
+
+    /** The swivel last found to turn each turret part. */
+    private static final java.util.Map<UUID, java.lang.ref.WeakReference<GunSwivelBlockEntity>> TURNS =
+            new java.util.HashMap<>();
 
     /** The two limits' values in degrees (first: Left / Up, second: Right / Down). */
     int[] limits() {
@@ -226,6 +239,8 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
     void copyBinding(GunSwivelBlockEntity from) {
         this.controller = from.controller;
         this.controllerDim = from.controllerDim;
+        this.boundFrom = from.boundFrom;
+        this.boundCopy = from.boundCopy;
         this.forward = from.forward;
         this.owner = from.owner;
         setChanged();
@@ -260,6 +275,7 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
         if (!(level instanceof ServerLevel server)) {
             return;
         }
+        rebind(server);
         switch (getBlockState().getValue(GunSwivelBlock.PART)) {
             case WHOLE -> tickWhole(server);
             case BASE -> tickBase(server);
@@ -298,6 +314,92 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
         setChanged();
     }
 
+    /**
+     * The limits just changed: a turret that has made whole turns since it was built counts from its own turn again.
+     * The limits are measured from how it was built, so otherwise it would be thought far outside them and pushed
+     * against its stop to unwind.
+     */
+    private void unwind(double sign) {
+        if (Double.isNaN(actualTurns)) {
+            return;
+        }
+        float[] range = range(sign);
+        if (range[0] == seenLo && range[1] == seenHi) {
+            return;
+        }
+        seenLo = range[0];
+        seenHi = range[1];
+        double turns = wholeTurns(actualTurns, range[0], range[1]);
+        if (turns != 0) {
+            actualTurns -= turns;
+            angle -= turns;
+            zero -= turns;
+            driven -= turns;
+            setChanged();
+        }
+    }
+
+    /**
+     * The whole turns (in radians) to take off {@code turned} so it is within lo..hi, or as near as it gets; of those,
+     * so it is nearest 0.
+     */
+    static double wholeTurns(double turned, double lo, double hi) {
+        double full = 2 * Math.PI;
+        double near = Math.rint(turned / full);
+        double best = near * full;
+        double bestOut = Double.MAX_VALUE;
+        for (int k = 0; k <= 4; k++) {
+            double turns = (near + (k % 2 == 0 ? k / 2 : -(k + 1) / 2)) * full;
+            double at = turned - turns;
+            double out = Math.max(0, Math.max(lo - at, at - hi));
+            if (out < bestOut - 1.0e-6) {
+                bestOut = out;
+                best = turns;
+            }
+        }
+        return best;
+    }
+
+    private float seenLo = Float.NaN;
+    private float seenHi = Float.NaN;
+
+    /** Ticks to look for the controller among the blocks that moved with this swivel. */
+    private static final int REBIND_TICKS = 20;
+    /** This swivel's own position when its controller's was written down, while it may have moved since. */
+    @Nullable
+    private BlockPos boundFrom;
+    /** This swivel is a copy: without a controller of its own it follows none, rather than the original's. */
+    private boolean boundCopy;
+    private int rebindTicks;
+
+    /**
+     * Putting a vehicle together (or taking it apart, or copying it) moves its blocks: a controller that came along is
+     * now as far from this swivel as it was before. One that did not come along is still where it was.
+     */
+    private void rebind(ServerLevel server) {
+        if (boundFrom == null) {
+            return;
+        }
+        if (controller == null) {
+            boundFrom = null;
+            return;
+        }
+        BlockPos along = controller.offset(worldPosition.subtract(boundFrom));
+        if (server.isLoaded(along) && server.getBlockState(along).is(SwivelControl.CONTROLLERS)) {
+            controller = along.immutable();
+            controllerDim = server.dimension().location().toString();
+        } else if (++rebindTicks < REBIND_TICKS) {
+            return;
+        } else if (boundCopy) {
+            controller = null;
+            controllerDim = null;
+        }
+        boundFrom = null;
+        boundCopy = false;
+        rebindTicks = 0;
+        setChanged();
+    }
+
     private void tickBase(ServerLevel server) {
         ServerSubLevelContainer container = SubLevelContainer.getContainer(server);
         SubLevel parent = Sable.HELPER.getContaining(server, worldPosition);
@@ -321,6 +423,7 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
         dev.ryanhcode.sable.companion.math.Pose3dc parentPose = parentSub == null ? WORLD : parentSub.logicalPose();
         Direction facing = getBlockState().getValue(GunSwivelBlock.FACING);
         double sign = TurretAim.positiveWay(server, facing, partSub);
+        unwind(sign);
         // Bound to a controller in use: turn toward where its user looks. Otherwise, while the walker is piloted,
         // toward where the pilot looks.
         double aimed = SwivelControl.aim(server, this, facing, parentPose, partSub, angle);
@@ -402,6 +505,10 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
         }
         // The motor works in the joint's own angle (0 at its zero), kept small so it never wraps around.
         double local = Math.max(-MAX_MOTOR_TARGET, Math.min(MAX_MOTOR_TARGET, target - zero));
+        if (Math.abs(angle - actualTurns) > WAKE_ERROR) {
+            // A turret that held still falls asleep in the physics engine, and its motor alone does not wake it.
+            container.physicsSystem().getPipeline().wakeUp(partSub);
+        }
         joint.setMotor(ConstraintJointAxis.ANGULAR_X, local, stiffness * inertia, damping * inertia, false, 0);
     }
 
@@ -428,6 +535,9 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
         }
         return handle;
     }
+
+    /** A turret this far off its aim (radians, about 0.3 degrees) is kept awake until it gets there. */
+    private static final double WAKE_ERROR = 0.005;
 
     /** Share of the remaining aim error added to the hold correction each tick (about a second to settle). */
     private static final double HOLD_GAIN = 0.05;
@@ -592,6 +702,16 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
             if (controllerDim != null) {
                 tag.putString(GunSwivelItem.CONTROLLER_DIM, controllerDim);
             }
+            if (!clientPacket) {
+                tag.put(SwivelCopy.BOUND_FROM, NbtUtils.writeBlockPos(boundFrom != null ? boundFrom : worldPosition));
+                if (boundCopy) {
+                    tag.putBoolean(SwivelCopy.BOUND_COPY, true);
+                }
+                SubLevel on = level == null ? null : Sable.HELPER.getContaining(level, controller);
+                if (on != null) {
+                    tag.putUUID(SwivelCopy.CONTROLLER_ON, on.getUniqueId());
+                }
+            }
         }
         if (forward != null) {
             tag.putString("Forward", forward.getSerializedName());
@@ -619,6 +739,12 @@ public class GunSwivelBlockEntity extends SmartBlockEntity {
         angle = tag.getDouble("Angle");
         controller = NbtUtils.readBlockPos(tag, GunSwivelItem.CONTROLLER).orElse(null);
         controllerDim = tag.contains(GunSwivelItem.CONTROLLER_DIM) ? tag.getString(GunSwivelItem.CONTROLLER_DIM) : null;
+        boundFrom = clientPacket ? null : NbtUtils.readBlockPos(tag, SwivelCopy.BOUND_FROM).orElse(null);
+        if (worldPosition.equals(boundFrom)) {
+            boundFrom = null;   // did not move
+        }
+        boundCopy = boundFrom != null && tag.getBoolean(SwivelCopy.BOUND_COPY);
+        rebindTicks = 0;
         forward = tag.contains("Forward") ? Direction.byName(tag.getString("Forward")) : null;
         held = tag.getBoolean("Held");
         owner = tag.hasUUID("Owner") ? tag.getUUID("Owner") : null;

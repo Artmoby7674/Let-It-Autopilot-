@@ -2,6 +2,7 @@ package dev.letitwalkautopilot.mixin;
 
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.letitwalkautopilot.steam.SteamBoost;
+import dev.letitwalkautopilot.steam.SteamPuffs;
 import net.neoforged.neoforge.fluids.capability.templates.FluidTank;
 import net.minecraft.world.level.material.Fluids;
 import org.spongepowered.asm.mixin.Final;
@@ -25,5 +26,11 @@ public abstract class WalkerSteamCoreMixin {
     @Inject(method = "tick", at = @At("TAIL"))
     private void letitwalkAutopilot$steam(CallbackInfo ci) {
         SteamBoost.tick((WalkerCoreBlockEntity) (Object) this);
+    }
+
+    /** An assembled walker is driven from here, not from {@code tick}. */
+    @Inject(method = "sable$tick", at = @At("TAIL"))
+    private void letitwalkAutopilot$steamPuffs(CallbackInfo ci) {
+        SteamPuffs.tick((WalkerCoreBlockEntity) (Object) this);
     }
 }

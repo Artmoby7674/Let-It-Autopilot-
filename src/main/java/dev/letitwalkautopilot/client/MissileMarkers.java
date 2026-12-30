@@ -87,7 +87,7 @@ public final class MissileMarkers {
         if (shown.isEmpty() || mc.options.hideGui || mc.screen != null) {
             return;
         }
-        GuiGraphics g = event.getGuiGraphics();
+        GuiGraphics g = GuiTextures.onTop(event.getGuiGraphics());
         Font font = mc.font;
         float seconds = (System.currentTimeMillis() % 60_000L) / 1000f;
         for (OnScreen s : shown) {

@@ -38,6 +38,8 @@ public final class ShoulderCam {
     /** Sideways and upward offsets of the shoulder views, as shares of the camera distance. */
     private static final double SIDE = 0.3;
     private static final double UP = 0.18;
+    /** How far back the camera goes, as a share of the distance the vehicle's size asks for. */
+    private static final double BACK = 0.5;
     private static final double MIN_DISTANCE = 4;
     private static final double MAX_DISTANCE = 256;
     private static final double MARGIN = 0.3;
@@ -100,6 +102,7 @@ public final class ShoulderCam {
         AutopilotNetwork.GunSightPayload sight = aiming() ? GunSight.current() : null;
         Set<UUID> own = new HashSet<>();
         double distance = vanillaDistance;
+        boolean sized = false;
         if (sight != null) {
             own.add(sight.body());
             for (AutopilotNetwork.GunRay ray : sight.guns()) {
@@ -118,6 +121,7 @@ public final class ShoulderCam {
             if (all != null) {
                 double size = Math.max(all.getXsize(), Math.max(all.getYsize(), all.getZsize()));
                 distance = Math.max(MIN_DISTANCE, Math.min(MAX_DISTANCE, MIN_DISTANCE + size * 1.5));
+                sized = true;
             }
         }
         if (own.isEmpty() && Math.abs(s) < 1.0e-3) {
@@ -127,7 +131,9 @@ public final class ShoulderCam {
         Vec3 u = new Vec3(up.x(), up.y(), up.z());
         Vec3 l = new Vec3(left.x(), left.y(), left.z());
         double lift = Math.abs(s) * UP * distance;
-        Vec3 target = eye.add(f.scale(-distance)).add(u.scale(lift)).add(l.scale(-s * SIDE * distance));
+        // The size only half counts backwards; sideways and up it counts in full, to see past the vehicle's side.
+        double back = sized ? Math.max(MIN_DISTANCE, distance * BACK) : distance;
+        Vec3 target = eye.add(f.scale(-back)).add(u.scale(lift)).add(l.scale(-s * SIDE * distance));
         Vec3 hit = SightRay.clip(level, eye, target, entity, own,
                 sub -> sub instanceof ClientSubLevel c ? c.renderPose() : sub.logicalPose());
         Vec3 placed;

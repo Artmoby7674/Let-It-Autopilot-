@@ -1,14 +1,13 @@
 package dev.letitwalkautopilot.path;
 
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.PriorityQueue;
-import java.util.Set;
 
 /** A* path planner over an integer (x, z) grid with height-aware movement costs. */
 public final class AStarPlanner {
@@ -17,6 +16,21 @@ public final class AStarPlanner {
     public interface Terrain {
         /** Returns the walkable surface height at this column, or Integer.MIN_VALUE if there is none. */
         int groundY(int x, int z);
+
+        /** The ground height where the walker stands now, whatever is around it. */
+        default int startY(int x, int z) {
+            return groundY(x, z);
+        }
+
+        /** Whether nothing stands between two neighbouring columns that are free themselves. */
+        default boolean canStep(int fromX, int fromZ, int x, int z) {
+            return true;
+        }
+
+        /** How many times dearer than open ground a step into this column is (a tight squeeze). */
+        default double dearness(int x, int z) {
+            return 1;
+        }
 
         /** Returns true if this column contains water. */
         boolean isWater(int x, int z);
@@ -70,12 +84,12 @@ public final class AStarPlanner {
      * @return the smoothed path (turn points only, start first) and whether the goal was reached
      */
     public Result plan(Terrain terrain, int startX, int startZ, int goalX, int goalZ) {
-        Map<Long, Node> best = new HashMap<>();
-        Set<Long> closed = new HashSet<>();
+        Long2ObjectOpenHashMap<Node> best = new Long2ObjectOpenHashMap<>();
+        LongOpenHashSet closed = new LongOpenHashSet();
         PriorityQueue<Node> open = new PriorityQueue<>(
                 Comparator.comparingDouble((Node n) -> n.f).thenComparingDouble(n -> n.h));
 
-        Node start = new Node(startX, startZ, terrain.groundY(startX, startZ), 0.0,
+        Node start = new Node(startX, startZ, terrain.startY(startX, startZ), 0.0,
                 octile(startX - goalX, startZ - goalZ), null);
         best.put(key(startX, startZ), start);
         open.add(start);
@@ -140,7 +154,7 @@ public final class AStarPlanner {
             return Double.POSITIVE_INFINITY;
         }
         int ny = terrain.groundY(nx, nz);
-        if (ny == Integer.MIN_VALUE) {
+        if (ny == Integer.MIN_VALUE || !terrain.canStep(from.x, from.z, nx, nz)) {
             return Double.POSITIVE_INFINITY;
         }
         long dy = Math.abs((long) ny - from.y);
@@ -148,9 +162,9 @@ public final class AStarPlanner {
             return Double.POSITIVE_INFINITY;
         }
         if (terrain.isWater(nx, nz)) {
-            return waterCost * stepLen;
+            return waterCost * stepLen * terrain.dearness(nx, nz);
         }
-        return (1.0 + 2.0 * dy) * stepLen;
+        return (1.0 + 2.0 * dy) * stepLen * terrain.dearness(nx, nz);
     }
 
     /** True if a cell can be stood on at all (ignores height and water). */

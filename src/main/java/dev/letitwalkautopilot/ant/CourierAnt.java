@@ -104,6 +104,16 @@ public class CourierAnt extends PathfinderMob {
     private int searchCooldown;
     private int repathCooldown;
     private int homeCheckCooldown;
+    /** The surface it stood on last tick. */
+    private SurfacePath.Node standing;
+    /** After loading: whether the structure it stands on has been there yet, and how long it has been waited for. */
+    private boolean frameSeen;
+    private int frameWait;
+    private static final int FRAME_WAIT = 100;
+    /** Path searches that found nothing in a row, and where to: each waits longer, until the goal moves. */
+    private int failedSearches;
+    private Vec3 failedGoal;
+    private static final int MAX_SEARCH_WAIT = 400;
     private boolean falling;
     private boolean following;
     private int stuckTicks;
@@ -266,6 +276,10 @@ public class CourierAnt extends PathfinderMob {
 
         UUID frameId = getFrame();
         SubLevel sub = AntFrame.find(level(), frameId);
+        if (frameId != null && sub == null && !frameSeen && ++frameWait < FRAME_WAIT) {
+            return;   // just loaded, and the structure it stands on is still loading
+        }
+        frameSeen = true;
         if (frameId != null && sub == null) {
             // The structure is gone.
             entityData.set(DATA_FRAME, Optional.empty());
@@ -276,13 +290,19 @@ public class CourierAnt extends PathfinderMob {
             local = sub == null ? position() : AntFrame.toLocal(AntFrame.pose(sub), position());
         }
 
-        SurfacePath.Node here = SurfacePath.nearest(level(), local, AntFrame.nearest(getUp()));
+        SurfacePath.Node here = standing;
+        if (here == null || here.face() != AntFrame.nearest(getUp()) || here.point().distanceToSqr(local) > 0.5
+                || !SurfacePath.standable(level(), here.pos(), here.face())) {
+            here = standing = SurfacePath.nearest(level(), local, AntFrame.nearest(getUp()));
+        }
         if (here == null || here.point().distanceToSqr(local) > 1.5 * 1.5) {
             startFalling();
             return;
         }
 
-        if (!getCarried().isEmpty()) {
+        if (address.isEmpty()) {
+            follow(here, sub);   // nowhere to take a package
+        } else if (!getCarried().isEmpty()) {
             deliver(here, sub);
         } else {
             collect(here, sub);
@@ -396,7 +416,7 @@ public class CourierAnt extends PathfinderMob {
      */
     private void approach(SurfacePath.Node here, SubLevel sub, Vec3 targetWorld, UUID targetFrame, double reach) {
         if (path != null || !Objects.equals(targetFrame, AntFrame.id(sub)) || stuckTicks > STUCK_LIMIT) {
-            if (path == null && stuckTicks > STUCK_LIMIT) {
+            if (path == null && stuckTicks > STUCK_LIMIT && failedSearches == 0) {
                 repathCooldown = 0;
             }
             goTo(here, sub, targetWorld, targetFrame, reach);
@@ -441,10 +461,14 @@ public class CourierAnt extends PathfinderMob {
                 a -> a != this && a.targetPackage != null);
         long now = level().getGameTime();
         ignored.values().removeIf(until -> until <= now);
+        // A package for its own frogport is already where it is going: the port would not send it anywhere.
+        String port = home != null && level().getBlockEntity(home) instanceof FrogportBlockEntity be
+                && be.addressFilter != null && !be.addressFilter.isBlank() ? be.addressFilter : address;
         PackageEntity best = null;
         double bestDist = Double.MAX_VALUE;
         for (PackageEntity p : found) {
             if (ignored.containsKey(p.getUUID())
+                    || PackageItem.matchAddress(p.getBox(), port)
                     || others.stream().anyMatch(a -> p.getUUID().equals(a.targetPackage))) {
                 continue;
             }
@@ -461,7 +485,7 @@ public class CourierAnt extends PathfinderMob {
         if (address.isEmpty()) {
             return;
         }
-        if (--homeCheckCooldown <= 0 || home == null) {
+        if (--homeCheckCooldown <= 0) {
             homeCheckCooldown = 100;
             BlockPos found = findHome();
             if (found == null || !found.equals(home)) {
@@ -479,6 +503,13 @@ public class CourierAnt extends PathfinderMob {
                 ItemStack rest = getCarried().copy();
                 for (int i = 0; i < handler.getSlots() && !rest.isEmpty(); i++) {
                     rest = handler.insertItem(i, rest, false);
+                }
+                if (!rest.isEmpty() && level().getBlockEntity(home) instanceof FrogportBlockEntity port
+                        && port.addressFilter != null && PackageItem.matchAddress(rest, port.addressFilter)) {
+                    // Addressed to this very port, which takes such packages only as arrived ones.
+                    for (int i = 0; i < port.inventory.getSlots() && !rest.isEmpty(); i++) {
+                        rest = port.inventory.insertItem(i, rest, false);
+                    }
                 }
                 setCarried(rest);
                 if (rest.isEmpty()) {
@@ -548,6 +579,11 @@ public class CourierAnt extends PathfinderMob {
         if (path != null && pathGoal != null && pathGoal.distanceToSqr(target) < 0.25) {
             return;
         }
+        if (failedGoal != null && failedGoal.distanceToSqr(target) > 9) {
+            failedGoal = null;
+            failedSearches = 0;
+            repathCooldown = Math.min(repathCooldown, 20);
+        }
         if (--repathCooldown > 0) {
             return;
         }
@@ -558,6 +594,14 @@ public class CourierAnt extends PathfinderMob {
                 MAX_PATH_NODES, range, otherFrame);
         pathIndex = 0;
         pathGoal = path == null ? null : target;
+        if (path == null) {
+            failedGoal = target;
+            failedSearches++;
+            repathCooldown = Math.min(MAX_SEARCH_WAIT, 20 << Math.min(5, failedSearches - 1));
+        } else {
+            failedGoal = null;
+            failedSearches = 0;
+        }
     }
 
     /** Steps onto the target frame's surface if one is close enough. */
@@ -742,8 +786,9 @@ public class CourierAnt extends PathfinderMob {
     }
 
     @Override
-    protected void dropCustomDeathLoot(ServerLevel level, DamageSource source, boolean recentlyHit) {
-        super.dropCustomDeathLoot(level, source, recentlyHit);
+    protected void dropEquipment() {
+        // Not loot: what it carries and the ant itself come back even with doMobLoot off.
+        super.dropEquipment();
         dropCarried();
         // Drops itself, keeping its address, colour and name.
         ItemStack self = CourierAntItem.of(address, getColor());

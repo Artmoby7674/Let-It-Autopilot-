@@ -49,7 +49,8 @@ import java.util.UUID;
  * Gun swivels bound to a controller: a Create lectern with a Linked Controller, an Aeronautics Linked Typewriter, or a
  * Drive by Sable typewriter cable hub or typewriter lectern (the block tag {@code letitwalk_autopilot:swivel_controllers}).
  * Right-clicking one of those with gun swivels binds the swivels in hand instead of placing them; swivels placed from
- * that stack turn their turret toward wherever the player using the controller looks.
+ * that stack turn their turret toward wherever the player using the controller looks, while that player has a weapon
+ * the turret carries selected (a turret without any weapon always follows).
  * <p>
  * Who uses a controller is read from its block entity: the user field those mods keep ({@code user} or
  * {@code currentUser}), or for a cable hub, a player typing on a handheld typewriter linked to it.
@@ -75,10 +76,52 @@ public final class SwivelControl {
     private static final Map<UUID, Set<UUID>> OWN = new HashMap<>();
     /** The sight's body for turrets standing on the world: none (its pose is the world's). */
     public static final UUID WORLD_BODY = new UUID(0L, 0L);
+    /** Who aims gun swivels from a controller now, and the turrets on them (looked up again with each sight). */
+    private static final Map<UUID, Controlled> CONTROLLED = new HashMap<>();
+
+    /** A controller user's turrets: the structures standing on the swivels bound to their controller. */
+    record Controlled(ServerLevel level, Set<UUID> turrets) {
+    }
+
     /** How often the sight is sent, in ticks (as for walker pilots). */
     private static final int SIGHT_INTERVAL = 5;
 
     private SwivelControl() {
+    }
+
+    static void forgetAll() {
+        LOOKS.clear();
+        OWN.clear();
+        CONTROLLED.clear();
+    }
+
+    /** Whether this player aims gun swivels from a controller right now. */
+    static boolean controls(ServerPlayer player) {
+        Controlled c = CONTROLLED.get(player.getUUID());
+        return c != null && c.level() == player.level();
+    }
+
+    /** Every player aiming gun swivels from a controller, with the structures of the turrets they aim. */
+    static void forEachControlling(net.minecraft.server.MinecraftServer server,
+                                   java.util.function.BiConsumer<ServerPlayer, List<SubLevel>> action) {
+        for (Map.Entry<UUID, Controlled> e : List.copyOf(CONTROLLED.entrySet())) {
+            ServerPlayer player = server.getPlayerList().getPlayer(e.getKey());
+            ServerLevel level = e.getValue().level();
+            SubLevelContainer container = SubLevelContainer.getContainer(level);
+            if (player == null || !player.isAlive() || player.level() != level || container == null) {
+                continue;
+            }
+            Map<UUID, SubLevel> parts = new LinkedHashMap<>();
+            for (UUID id : e.getValue().turrets()) {
+                SubLevel turret = container.getSubLevel(id);
+                if (turret != null && !turret.isRemoved()) {
+                    for (SubLevel p : WariumCompat.parts(level, turret)) {
+                        parts.putIfAbsent(p.getUniqueId(), p);
+                    }
+                }
+            }
+            action.accept(player, List.copyOf(parts.values()));
+        }
     }
 
     /** Low priority: claim protection gets the click first, and a click it cancels binds nothing. */
@@ -123,6 +166,10 @@ public final class SwivelControl {
         ServerPlayer user = user(level, controller);
         if (user == null || !follows(level, swivel, user)) {
             return Double.NaN;
+        }
+        // As on walkers: only turrets carrying the selected kind move; the others hold where they are.
+        if (PilotWeapons.armedTurret(level, part) && !PilotWeapons.carries(level, part, PilotWeapons.selected(user))) {
+            return commanded;
         }
         // The user's lock (right click), else the spot under their sight; Artillery guns take their look instead.
         UUID key = user.getUUID();
@@ -191,6 +238,23 @@ public final class SwivelControl {
                 PilotLock.seenFor(level, user.getUUID(), user);   // their lock stays while they are at it
             }
         }
+        Map<UUID, Controlled> now = new HashMap<>();
+        byUser.forEach((user, swivels) -> {
+            Set<UUID> turrets = new java.util.LinkedHashSet<>();
+            for (GunSwivelBlockEntity s : swivels) {
+                turrets.add(s.turret());
+            }
+            now.put(user.getUUID(), new Controlled((ServerLevel) swivels.get(0).getLevel(), turrets));
+        });
+        for (UUID id : CONTROLLED.keySet()) {
+            // Left their controller: an empty sight ends the view on their screen at once (see GunSight).
+            if (!now.containsKey(id) && event.getServer().getPlayerList().getPlayer(id) instanceof ServerPlayer gone) {
+                PacketDistributor.sendToPlayer(gone, new AutopilotNetwork.GunSightPayload(WORLD_BODY, SightMath.FREE,
+                        Vec3.ZERO, Vec3.ZERO, List.of(), List.of(), false, List.of(), true));
+            }
+        }
+        CONTROLLED.clear();
+        CONTROLLED.putAll(now);
         byUser.forEach((user, swivels) -> {
             try {
                 AutopilotNetwork.GunSightPayload sight = sight(user, swivels);

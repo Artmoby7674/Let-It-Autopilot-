@@ -35,8 +35,12 @@ public final class WalkerPlanEvents {
         if (level.isClientSide || !(event.getEntity() instanceof ServerPlayer player)) {
             return;
         }
+        if (!dev.letitwalkautopilot.compat.WalkerOwners.mayCommand(player.serverLevel(), autopilot.getBlockPos(), player)) {
+            player.displayClientMessage(Component.translatable("message.letitwalk_autopilot.not_yours"), true);
+            return;
+        }
         var plan = WalkerPlanItem.read(stack);
-        autopilot.claim(player.serverLevel());   // taking over a wild mech defeats it
+        autopilot.claim(player.serverLevel(), player);   // taking over a wild mech defeats it
         autopilot.applyPlan(plan);
         String message;
         if (plan.patrolNodes().isEmpty() && !plan.isAttack()) {

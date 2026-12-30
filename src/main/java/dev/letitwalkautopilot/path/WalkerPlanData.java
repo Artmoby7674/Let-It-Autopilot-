@@ -83,6 +83,11 @@ public final class WalkerPlanData {
 
     /** Adds a node above a clicked block. Stored as {x, z, y}, so index 0 and 1 stay x and z. */
     public void addPatrolNode(int x, int y, int z) {
+        if (patrolNodes.size() >= MAX_NODES) {
+            return;
+        }
+        x = clamp(x, -WORLD_EDGE, WORLD_EDGE);
+        z = clamp(z, -WORLD_EDGE, WORLD_EDGE);
         patrolNodes.add(new int[]{x, z, y});
     }
 
@@ -191,6 +196,10 @@ public final class WalkerPlanData {
         data.setTimeoutSeconds(tag.getInt(KEY_TIMEOUT));
         return data;
     }
+
+    /** Most nodes a plan holds: more would make the item too big to send. */
+    public static final int MAX_NODES = 512;
+    private static final int WORLD_EDGE = 30_000_000;
 
     private static int clamp(int value, int min, int max) {
         return Math.max(min, Math.min(max, value));

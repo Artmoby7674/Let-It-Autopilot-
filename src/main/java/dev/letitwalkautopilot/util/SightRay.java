@@ -1,6 +1,7 @@
 package dev.letitwalkautopilot.util;
 
 import dev.ryanhcode.sable.Sable;
+import dev.ryanhcode.sable.mixinterface.clip_overwrite.ClipContextExtension;
 import dev.ryanhcode.sable.companion.math.Pose3dc;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.world.entity.Entity;
@@ -51,10 +52,58 @@ public final class SightRay {
             return null;
         }
         Vec3 dir = span.scale(1.0 / length);
+        if (level.isClientSide) {
+            return hit(level, from, to, entity, ignore, pose, false);
+        }
+        // On the server, the world's own blocks only as far as its chunks are loaded (looking further would load or
+        // generate them); structures all the way.
+        Vec3 loaded = loadedUntil(level, from, dir, length);
+        if (loaded == null) {
+            return hit(level, from, to, entity, ignore, pose, false);
+        }
+        Hit near = hit(level, from, loaded, entity, ignore, pose, false);
+        return near != null ? near : hit(level, loaded, to, entity, ignore, pose, true);
+    }
+
+    /** Where the ray first enters a chunk that is not loaded, or null if it never does. */
+    @Nullable
+    private static Vec3 loadedUntil(Level level, Vec3 from, Vec3 dir, double length) {
+        double t = 0;
+        while (t < length) {
+            Vec3 at = from.add(dir.scale(t + 1.0e-3));
+            int cx = net.minecraft.util.Mth.floor(at.x) >> 4;
+            int cz = net.minecraft.util.Mth.floor(at.z) >> 4;
+            if (!level.hasChunk(cx, cz)) {
+                return from.add(dir.scale(Math.max(0, t - 0.01)));
+            }
+            double x = dir.x > 0 ? ((cx + 1) * 16 - at.x) / dir.x : dir.x < 0 ? (cx * 16 - at.x) / dir.x : length;
+            double z = dir.z > 0 ? ((cz + 1) * 16 - at.z) / dir.z : dir.z < 0 ? (cz * 16 - at.z) / dir.z : length;
+            t += Math.max(1.0e-3, Math.min(x, z)) + 1.0e-3;
+        }
+        return null;
+    }
+
+    @Nullable
+    private static Hit hit(Level level, Vec3 from, Vec3 to, @Nullable Entity entity, Set<UUID> ignore,
+                           Function<SubLevel, Pose3dc> pose, boolean structuresOnly) {
+        Vec3 span = to.subtract(from);
+        double length = span.length();
+        if (length < 1.0e-6) {
+            return null;
+        }
+        Vec3 dir = span.scale(1.0 / length);
         Vec3 start = from;
         for (int i = 0; i < MAX_SKIPS; i++) {
-            BlockHitResult hit = level.clip(new ClipContext(start, to, ClipContext.Block.COLLIDER,
-                    ClipContext.Fluid.NONE, entity == null ? net.minecraft.world.phys.shapes.CollisionContext.empty() : net.minecraft.world.phys.shapes.CollisionContext.of(entity)));
+            ClipContext context = new ClipContext(start, to, ClipContext.Block.COLLIDER,
+                    ClipContext.Fluid.NONE, entity == null ? net.minecraft.world.phys.shapes.CollisionContext.empty() : net.minecraft.world.phys.shapes.CollisionContext.of(entity));
+            if ((Object) context instanceof ClipContextExtension sable) {
+                // Sable leaves our own structures out itself, however thick they are.
+                sable.sable$setSubLevelIgnoring(s -> ignore.contains(s.getUniqueId()));
+                sable.sable$setIgnoreMainLevel(structuresOnly);
+            } else if (structuresOnly) {
+                return null;
+            }
+            BlockHitResult hit = level.clip(context);
             if (hit.getType() == HitResult.Type.MISS) {
                 return null;
             }

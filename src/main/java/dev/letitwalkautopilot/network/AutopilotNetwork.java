@@ -30,7 +30,7 @@ public final class AutopilotNetwork {
     }
 
     public static void register(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar registrar = event.registrar("6");   // bump whenever a payload is added or changes shape
+        PayloadRegistrar registrar = event.registrar("7");   // bump whenever a payload is added or changes shape
         registrar.playToServer(SetConfigPayload.TYPE, SetConfigPayload.CODEC, AutopilotNetwork::handleSetConfig);
         registrar.playToServer(SavePlanPayload.TYPE, SavePlanPayload.CODEC, AutopilotNetwork::handleSavePlan);
         registrar.playToClient(GunSightPayload.TYPE, GunSightPayload.CODEC,
@@ -294,11 +294,26 @@ public final class AutopilotNetwork {
 
     public static final int MAX_WEAPON_GROUPS = 32;
 
-    /** One kind of weapon on the pilot's walker: its block id and how many the walker has. */
-    public record WeaponGroup(String id, int count) {
+    /**
+     * One kind of weapon on the pilot's walker: its block id and how many the walker has. For big cannons, also the
+     * ticks left (of {@code total}) until the next one is loaded (0: none is loading) and what is wrong, if anything.
+     */
+    public record WeaponGroup(String id, int count, int left, int total, int state) {
+        public static final int FINE = 0;
+        public static final int TOO_LONG = 1;
+        public static final int NO_AMMO = 2;
+        public static final int HAND_LOADED = 3;
+
+        public WeaponGroup(String id, int count) {
+            this(id, count, 0, 1, FINE);
+        }
+
         public static final StreamCodec<ByteBuf, WeaponGroup> CODEC = StreamCodec.composite(
                 ByteBufCodecs.stringUtf8(128), WeaponGroup::id,
                 ByteBufCodecs.VAR_INT, WeaponGroup::count,
+                ByteBufCodecs.VAR_INT, WeaponGroup::left,
+                ByteBufCodecs.VAR_INT, WeaponGroup::total,
+                ByteBufCodecs.VAR_INT, WeaponGroup::state,
                 WeaponGroup::new);
     }
 
@@ -401,7 +416,11 @@ public final class AutopilotNetwork {
             }
             if (player.level().getBlockEntity(payload.pos()) instanceof AutopilotBlockEntity be) {
                 if (player.level() instanceof net.minecraft.server.level.ServerLevel serverLevel) {
-                    be.claim(serverLevel);   // taking over a wild mech defeats it
+                    if (!dev.letitwalkautopilot.compat.WalkerOwners.mayCommand(serverLevel, payload.pos(), player)) {
+                        player.displayClientMessage(net.minecraft.network.chat.Component.translatable("message.letitwalk_autopilot.not_yours"), true);
+                        return;
+                    }
+                    be.claim(serverLevel, player);   // taking over a wild mech defeats it
                 }
                 // Only behaviors this server knows (its datapacks included).
                 String name = payload.behavior();

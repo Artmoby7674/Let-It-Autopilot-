@@ -297,7 +297,7 @@ public final class ArtilleryBubble {
         if ((lines.isEmpty() && labels.isEmpty()) || mc.options.hideGui || mc.screen != null) {
             return;
         }
-        GuiGraphics g = event.getGuiGraphics();
+        GuiGraphics g = GuiTextures.onTop(event.getGuiGraphics());
         int w = g.guiWidth();
         int h = g.guiHeight();
         double guiScale = mc.getWindow().getGuiScale();

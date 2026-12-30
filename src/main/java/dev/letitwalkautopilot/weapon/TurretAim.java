@@ -63,6 +63,13 @@ final class TurretAim {
     private TurretAim() {
     }
 
+    static void forgetAll() {
+        GUNS.clear();
+        FRAMES.clear();
+        WARIUM.clear();
+        CORES.clear();
+    }
+
     /**
      * What a turret may aim at: the lock ({@code lock}, moving {@code velocity} a tick) or else the spot under the
      * sight ({@code spot}); an Artillery gun takes neither and points along the aimer's look ({@code eye},
@@ -99,6 +106,16 @@ final class TurretAim {
     }
 
     /**
+     * Whether a turret holds still for a pilot with this selection: it carries weapons of the list, but not the
+     * selected one. A turret whose gun the list does not show (an autocannon, say) always follows the look: there is
+     * no other way to aim it.
+     */
+    private static boolean holds(ServerLevel level, SubLevel part, String selected) {
+        return PilotWeapons.armedTurret(level, part)
+                && (selected.isEmpty() || !PilotWeapons.carries(level, part, selected));
+    }
+
+    /**
      * The new aim angle for a swivel (its BASE at {@code base} on {@code parent}, turning {@code part}), or NaN to
      * leave it as it is (no pilot, no gun on the turret, or the pilot has not selected a kind this turret carries).
      */
@@ -113,7 +130,7 @@ final class TurretAim {
                 return Double.NaN;
             }
             String selected = PilotWeapons.selected(pilot);
-            if (selected.isEmpty() || !PilotWeapons.carries(level, part, selected)) {
+            if (holds(level, part, selected)) {
                 return Double.NaN;
             }
             Vec3[] look = look(level, pilot);
@@ -134,7 +151,7 @@ final class TurretAim {
                 return Double.NaN;
             }
             String selected = PilotWeapons.selected(pilot);
-            if (selected.isEmpty() || !PilotWeapons.carries(level, part, selected)) {
+            if (holds(level, part, selected)) {
                 return Double.NaN;
             }
             return aimAt(level, base, facing, parent.logicalPose(), part, commanded,
@@ -226,7 +243,7 @@ final class TurretAim {
     }
 
     /** Where to aim to meet a target at {@code at} moving {@code velocity} a tick (itself when it is still). */
-    private static Vec3 lead(Vec3 at, Vec3 velocity, Vec3 muzzle, double speed, double drag) {
+    static Vec3 lead(Vec3 at, Vec3 velocity, Vec3 muzzle, double speed, double drag) {
         if (velocity.lengthSqr() < 1.0e-6 || speed <= 0) {
             return at;
         }
@@ -502,9 +519,27 @@ final class TurretAim {
     /** The walker this structure belongs to, or null. */
     @Nullable
     private static WalkerCoreBlockEntity core(ServerLevel level, SubLevel parent) {
-        SubLevel root = WariumCompat.root(level, parent);
-        return PlotScan.find(root, WalkerCoreBlockEntity.class, WalkerCoreBlockEntity::isAssembled);
+        SubLevel root = WariumCompat.vehicle(level, parent);
+        long now = level.getGameTime();
+        CoreAt at = CORES.get(root.getUniqueId());
+        if (at == null || now < at.time() || now - at.time() >= CORE_SCAN) {
+            WalkerCoreBlockEntity found = PlotScan.find(root, WalkerCoreBlockEntity.class, WalkerCoreBlockEntity::isAssembled);
+            if (CORES.size() > 2048) {
+                CORES.clear();
+            }
+            at = new CoreAt(now, found == null ? null : found.getBlockPos().immutable());
+            CORES.put(root.getUniqueId(), at);
+        }
+        return at.pos() != null && level.getBlockEntity(at.pos()) instanceof WalkerCoreBlockEntity core
+                && core.isAssembled() ? core : null;
     }
+
+    /** Where each vehicle's Walker Core is (null: it has none), looked for again every second. */
+    private record CoreAt(long time, @Nullable BlockPos pos) {
+    }
+
+    private static final Map<UUID, CoreAt> CORES = new HashMap<>();
+    private static final long CORE_SCAN = 20;
 
     /**
      * The main sight's spot: along the pilot's look as far as the walker's swivels allow (relative to its body), up to
@@ -701,10 +736,21 @@ final class TurretAim {
     private static Gun gun(ServerLevel level, SubLevel part) {
         long now = level.getGameTime();
         Scan scan = GUNS.get(part.getUniqueId());
-        if (scan != null && now - scan.time() < GUN_SCAN) {
-            return scan.gun();
+        if (scan != null && now >= scan.time() && now - scan.time() < GUN_SCAN) {
+            Gun gun = scan.gun();
+            if (gun == null || !gun.cbc() || !gun.blocks().isEmpty() || now == scan.time()) {
+                return gun;
+            }
+            // A cannon on a mount turns with it: where it points now, not when it was found.
+            var held = BigCannonGuns.mounted(level, part);
+            if (held != null) {
+                return new Gun(held.breech(), held.dir(), held.muzzle(), true, List.of());
+            }
         }
         Gun gun = findGun(level, part);
+        if (GUNS.size() > 2048) {
+            GUNS.clear();
+        }
         GUNS.put(part.getUniqueId(), new Scan(now, gun));
         return gun;
     }
@@ -732,6 +778,14 @@ final class TurretAim {
                 }
             }
         });
+        if (!cannon.isEmpty()) {
+            // Create Big Cannons' own idea of the cannon: right with several side by side and any kind of breech.
+            var standing = BigCannonGuns.standing(level, part);
+            if (standing != null) {
+                return new Gun(standing.breech(), standing.dir(), standing.muzzle(), true, List.copyOf(cannon));
+            }
+        }
+        // An autocannon.
         BlockPos breechPos = breech[0];
         if (breechPos != null && cannon.size() > 1) {
             // A cannon fires from its breech along its barrel: towards the middle of its other blocks.
@@ -757,6 +811,13 @@ final class TurretAim {
                 return new Gun(from, along, muzzle, true, List.copyOf(cannon));
             }
         }
+        if (warium[0] == null) {
+            // A cannon held by a cannon mount is no longer blocks.
+            var held = BigCannonGuns.mounted(level, part);
+            if (held != null) {
+                return new Gun(held.breech(), held.dir(), held.muzzle(), true, List.of());
+            }
+        }
         return warium[0];
     }
 
@@ -767,7 +828,7 @@ final class TurretAim {
     /** Blocks of the cannon itself (not mounts, shells or charges sitting on the turret). */
     private static boolean cannonPart(String path) {
         return path.contains("barrel") || path.contains("chamber") || path.contains("breech")
-                || path.contains("recoil_spring");
+                || path.contains("recoil_spring") || path.contains("cannon_end");
     }
 
     @Nullable

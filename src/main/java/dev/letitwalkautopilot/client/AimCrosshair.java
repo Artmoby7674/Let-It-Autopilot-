@@ -184,8 +184,7 @@ public final class AimCrosshair {
         if (hit != null || far == null || !DistantHorizonsCompat.present()) {
             return hit;
         }
-        if (mc.level.hasChunkAt(net.minecraft.core.BlockPos.containing(from))
-                && mc.level.hasChunkAt(net.minecraft.core.BlockPos.containing(to))) {
+        if (realChunk(mc, from) && realChunk(mc, to)) {
             return null;   // all in loaded terrain: the blocks there are the truth
         }
         if (farRays-- <= 0) {
@@ -195,7 +194,18 @@ public final class AimCrosshair {
         double length = span.length();
         Vec3 dh = length < 1.0e-6 ? null : DistantHorizonsCompat.raycast(far, from, span.scale(1 / length), length);
         // Only far terrain counts: where blocks are loaded, they already said there is nothing.
-        return dh != null && !mc.level.hasChunkAt(net.minecraft.core.BlockPos.containing(dh)) ? dh : null;
+        return dh != null && !realChunk(mc, dh) ? dh : null;
+    }
+
+    /** Whether a creature sits on the aimer's own structures (seats there have their place inside the structure). */
+    private static boolean aboard(Minecraft mc, Entity e, Set<UUID> own) {
+        for (Entity x : new Entity[]{e, e.getRootVehicle()}) {
+            SubLevel in = dev.ryanhcode.sable.Sable.HELPER.getContaining(mc.level, x.position());
+            if (in != null && own.contains(in.getUniqueId())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static final Pose3dc WORLD_POSE = new dev.ryanhcode.sable.companion.math.Pose3d();
@@ -237,6 +247,7 @@ public final class AimCrosshair {
         LocalPlayer player = mc.player;
         AutopilotNetwork.GunSightPayload sight = GunSight.current();
         if (player == null || mc.level == null || sight == null || !aiming()) {
+            DIM.clear();
             heldPoint = null;   // a new turn at the guns starts from a fresh aim
             return;
         }
@@ -256,7 +267,7 @@ public final class AimCrosshair {
             if (container.getSubLevel(ray.part()) instanceof ClientSubLevel part) {
                 Pose3dc pose = part.logicalPose();
                 Vec3 from = pose.transformPosition(ray.origin());
-                boolean bright = sight.remote() || ray.kind().equals(selected);
+                boolean bright = sight.remote() && selected.isEmpty() || ray.kind().equals(selected);
                 boolean artillery = ray.type() == dev.letitwalkautopilot.weapon.GunType.ARTILLERY.ordinal();
                 Vec3 barrelDir = pose.transformNormal(ray.dir()).normalize();
                 if (artillery && !artilleryDone && ray.speed() > 0) {
@@ -345,7 +356,8 @@ public final class AimCrosshair {
         Vec3 reach = point != null ? point : end;
         EntityHitResult entityHit = ProjectileUtil.getEntityHitResult(player, from, reach,
                 new AABB(from, reach).inflate(1.0),
-                e -> !e.isSpectator() && e.isPickable() && e != player && !player.isPassengerOfSameVehicle(e),
+                e -> !e.isSpectator() && e.isPickable() && e != player && !player.isPassengerOfSameVehicle(e)
+                        && !aboard(mc, e, own),
                 from.distanceToSqr(reach));
         if (entityHit != null) {
             point = entityHit.getLocation();
@@ -356,7 +368,7 @@ public final class AimCrosshair {
         if (point == null) {
             // Past the loaded chunks: Distant Horizons' far terrain, when installed.
             Vec3 far = DistantHorizonsCompat.raycast("camera", from, look, range());
-            point = far != null && !mc.level.hasChunkAt(net.minecraft.core.BlockPos.containing(far)) ? far : end;
+            point = far != null && !realChunk(mc, far) ? far : end;
         }
         // In the front view or a cinematic the camera doesn't show where the guns should go: keep the last aim.
         // (Nothing held yet: send nothing, and the guns follow the player's own look.)
@@ -395,7 +407,7 @@ public final class AimCrosshair {
         Vec3 bestLead = null;
         for (Entity e : mc.level.getEntities(player, new AABB(from, from).inflate(LEAD_SEARCH))) {
             if (!(e instanceof LivingEntity living) || !living.isAlive() || e.isSpectator()
-                    || player.isPassengerOfSameVehicle(e)) {
+                    || player.isPassengerOfSameVehicle(e) || aboard(mc, e, own)) {
                 continue;
             }
             Vec3 centre = e.getBoundingBox().getCenter();
@@ -472,20 +484,34 @@ public final class AimCrosshair {
         Vec3 vel = dir.scale(straight ? 8.0 : speed);
         double travelled = 0;
         int minY = mc.level.getMinBuildHeight() - 16;
+        // Shells of guns that are not selected: only worked out again every few looks, taking turns.
+        if (!bright && Math.floorMod(ticks / 2 + gun, DIM_INTERVAL) != 0 && DIM.containsKey(gun)) {
+            Landing last = DIM.get(gun).orElse(null);
+            if (last != null) {
+                landings.add(last);
+            }
+            return null;
+        }
+        if (!bright) {
+            DIM.put(gun, java.util.Optional.empty());
+        }
         for (int tick = 0; tick < MAX_TICKS; tick++) {
             Vec3 next = pos.add(vel);
             // Far-terrain slots: one per gun and stretch of flight (answered in the background).
             Vec3 hit = hit(mc, player, pos, next, own,
                     bright || farRays > FAR_RAYS_PER_TICK / 2 ? "gun" + gun + ":" + tick : null);
             if (hit != null) {
-                landings.add(new Landing(hit, bright));
+                land(gun, new Landing(hit, bright));
                 return hit;
+            }
+            if (!straight && !realChunk(mc, next) && (farRays <= 0 || !DistantHorizonsCompat.present())) {
+                return null;   // past everything there is to hit
             }
             travelled += vel.length();
             pos = next;
             if (straight) {
                 if (travelled >= range()) {
-                    landings.add(new Landing(pos, bright));
+                    land(gun, new Landing(pos, bright));
                     return null;
                 }
             } else {
@@ -497,6 +523,18 @@ public final class AimCrosshair {
         }
         return null;
     }
+
+    private static void land(int gun, Landing at) {
+        landings.add(at);
+        if (!at.bright()) {
+            DIM.put(gun, java.util.Optional.of(at));
+        }
+    }
+
+    /** The last landing of each gun that is not selected (empty: it landed nowhere), by its place in the list. */
+    private static final java.util.Map<Integer, java.util.Optional<Landing>> DIM = new java.util.HashMap<>();
+    /** Looks between two flights of such a gun's shell (a look is every other tick). */
+    private static final int DIM_INTERVAL = 4;
 
     /** What the last Artillery flight did, for the status line in the log when it finds no landing. */
     private static String farStatus = "";
@@ -680,7 +718,7 @@ public final class AimCrosshair {
         if (!visible || mc.options.hideGui || mc.screen != null) {
             return;
         }
-        GuiGraphics g = event.getGuiGraphics();
+        GuiGraphics g = GuiTextures.onTop(event.getGuiGraphics());
         Font font = mc.font;
         int w = g.guiWidth();
         int h = g.guiHeight();
@@ -726,6 +764,7 @@ public final class AimCrosshair {
             centred(g, font, mark, (ghostOnScreen.x + 1f) * 0.5f * w, (1f - ghostOnScreen.y) * 0.5f * h, GHOST, scale);
         }
         centred(g, font, mark, w / 2f, h / 2f, BRIGHT, scale);
+        WeaponSelect.loadingAround(g, mc, w / 2f, h / 2f, scale, sightRgb);
     }
 
     private static void centred(GuiGraphics g, Font font, String text, float x, float y, int color, float scale) {

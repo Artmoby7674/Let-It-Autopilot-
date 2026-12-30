@@ -68,6 +68,11 @@ public class AutopilotBlock extends BaseEntityBlock {
             }
             return ItemInteractionResult.sidedSuccess(level.isClientSide);
         }
+        if (level instanceof net.minecraft.server.level.ServerLevel server
+                && !dev.letitwalkautopilot.compat.WalkerOwners.mayCommand(server, pos, player)) {
+            player.displayClientMessage(Component.translatable("message.letitwalk_autopilot.not_yours"), true);
+            return ItemInteractionResult.FAIL;
+        }
         if (!level.isClientSide && level.getBlockEntity(pos) instanceof AutopilotBlockEntity be) {
             ItemStack old = be.swapPlayerId(stack.copyWithCount(1));
             stack.shrink(1);
@@ -84,6 +89,14 @@ public class AutopilotBlock extends BaseEntityBlock {
     protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player,
                                                BlockHitResult hit) {
         if (level instanceof net.minecraft.server.level.ServerLevel server) {
+            if (!dev.letitwalkautopilot.compat.WalkerOwners.mayCommand(server, pos, player)) {
+                player.displayClientMessage(Component.translatable("message.letitwalk_autopilot.not_yours"), true);
+                return InteractionResult.FAIL;
+            }
+        }
+        // A wild mech stays wild until it is taken over: looking at its screen does not make it anyone's.
+        if (level instanceof net.minecraft.server.level.ServerLevel server
+                && !(level.getBlockEntity(pos) instanceof AutopilotBlockEntity wild && wild.isWild())) {
             // Whoever first sets up a walker's autopilot owns the walker (until someone pilots it).
             var sub = dev.ryanhcode.sable.Sable.HELPER.getContaining(server, pos);
             BlockPos core = sub == null ? null : dev.letitwalk.walker.WalkerTracker.coreOf(sub);
@@ -133,7 +146,8 @@ public class AutopilotBlock extends BaseEntityBlock {
 
     @Override
     protected int getSignal(BlockState state, BlockGetter level, BlockPos pos, Direction direction) {
-        return level.getBlockEntity(pos) instanceof AutopilotBlockEntity be ? be.signalFor(direction) : 0;
+        // Minecraft gives the direction from the asking block to this one: the side it touches is the opposite.
+        return level.getBlockEntity(pos) instanceof AutopilotBlockEntity be ? be.signalFor(direction.getOpposite()) : 0;
     }
 
     @Override

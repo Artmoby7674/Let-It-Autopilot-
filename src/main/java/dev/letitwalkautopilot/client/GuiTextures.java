@@ -17,6 +17,17 @@ public final class GuiTextures {
     private GuiTextures() {
     }
 
+    /**
+     * Call before drawing on the HUD: other mods may have covered the screen with a see-through layer closer to the
+     * player (flashes, tints), which would hide everything drawn after it. This forgets how close they were.
+     */
+    public static GuiGraphics onTop(GuiGraphics g) {
+        g.flush();
+        RenderSystem.depthMask(true);
+        RenderSystem.clear(org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT, net.minecraft.client.Minecraft.ON_OSX);
+        return g;
+    }
+
     private static ResourceLocation tex(String name) {
         return ResourceLocation.fromNamespaceAndPath(LetItWalkAutopilot.MODID, "textures/gui/" + name + ".png");
     }

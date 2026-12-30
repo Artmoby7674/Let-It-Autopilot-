@@ -189,7 +189,7 @@ public final class AutopilotHud {
         if (!visible()) {
             return;
         }
-        draw(event.getGuiGraphics(), Minecraft.getInstance());
+        draw(GuiTextures.onTop(event.getGuiGraphics()), Minecraft.getInstance());
     }
 
     private static void draw(GuiGraphics g, Minecraft mc) {

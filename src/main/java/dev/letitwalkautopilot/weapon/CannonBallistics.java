@@ -20,7 +20,8 @@ import java.util.UUID;
 /**
  * How Create Big Cannons shells fly, for the sights and turrets: only the AIO Shell's, whose built-in charge gives it
  * a fixed muzzle speed. Other CBC ammo depends on how much powder was stacked behind it, so it gets no prediction. A
- * cannon counts as firing AIO Shells while one is loaded in it, and, while it is empty, if its last shot was one.
+ * cannon counts as firing AIO Shells while one is loaded in it, and, while it is empty, if its last shot was one (or
+ * it has not shot yet and loads itself).
  */
 @EventBusSubscriber(modid = LetItWalkAutopilot.MODID)
 public final class CannonBallistics {
@@ -39,16 +40,28 @@ public final class CannonBallistics {
     private CannonBallistics() {
     }
 
+    static void forgetAll() {
+        LAST_AIO.clear();
+    }
+
     /** What the cannon on this part (made of these blocks) fires, if it is AIO Shells; null otherwise. */
     @Nullable
     static Shot of(ServerLevel level, UUID part, List<BlockPos> cannon) {
         if (!net.neoforged.fml.ModList.get().isLoaded(CBC)) {
             return null;
         }
+        if (cannon.isEmpty() && dev.ryanhcode.sable.api.sublevel.SubLevelContainer.getContainer(level) instanceof
+                dev.ryanhcode.sable.api.sublevel.SubLevelContainer c && c.getSubLevel(part) != null) {
+            var held = BigCannonGuns.mounted(level, c.getSubLevel(part));   // held by a cannon mount
+            if (held != null && held.load() != dev.letitwalkautopilot.compat.cbc.BigCannons.Load.EMPTY) {
+                return held.load() == dev.letitwalkautopilot.compat.cbc.BigCannons.Load.AIO ? AioShot.SHOT : null;
+            }
+        }
         boolean aio = switch (dev.letitwalkautopilot.compat.cbc.CannonAmmo.in(level, cannon)) {
             case AIO -> true;
             case OTHER -> false;
-            case NONE -> Boolean.TRUE.equals(LAST_AIO.get(part));
+            // Empty: what it shot last, or an AIO Shell if it loads itself, so the sights stay up while it reloads.
+            case NONE -> LAST_AIO.getOrDefault(part, BigCannonGuns.on());
         };
         return aio ? AioShot.SHOT : null;
     }

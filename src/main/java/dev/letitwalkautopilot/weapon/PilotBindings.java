@@ -36,6 +36,14 @@ public final class PilotBindings {
     private PilotBindings() {
     }
 
+    static void forget(UUID player) {
+        BOUND.remove(player);
+    }
+
+    static void forgetAll() {
+        BOUND.clear();
+    }
+
     /** Called for every control packet that drives a walker. */
     public static void heard(WalkerControlPayload msg, ServerPlayer player) {
         int mask = mask(msg, player);

@@ -4,7 +4,6 @@ import com.mojang.authlib.GameProfile;
 import dev.letitwalkautopilot.config.AutopilotConfig;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
-import dev.ryanhcode.sable.companion.math.BoundingBox3ic;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -88,6 +87,18 @@ public final class WariumCompat {
     private WariumCompat() {
     }
 
+    static void forgetAll() {
+        WEAPONS.clear();
+        SCANNED.clear();
+        EMPTY_SINCE.clear();
+        PARTS.clear();
+        LEGS.clear();
+        basesLevel = null;
+        bases = java.util.Map.of();
+        swivelsOn = java.util.Map.of();
+        legsLevel = null;
+    }
+
     /** Whether WariumCE is installed. */
     static boolean present() {
         if (present == null) {
@@ -137,22 +148,70 @@ public final class WariumCompat {
     @org.jetbrains.annotations.Nullable
     private static ServerLevel basesLevel;
     private static java.util.Map<UUID, BlockPos> bases = java.util.Map.of();
+    /** Gathered with {@link #bases}: the linked swivels standing on each structure. */
+    private static java.util.Map<UUID, List<GunSwivelBlockEntity>> swivelsOn = java.util.Map.of();
 
     /** Each turret part's base swivel position, gathered once a tick (instead of a pass over every swivel per call). */
     private static java.util.Map<UUID, BlockPos> turretBases(ServerLevel level) {
         long now = level.getGameTime();
         if (now != basesTime || level != basesLevel) {
             java.util.Map<UUID, BlockPos> map = new java.util.HashMap<>();
+            java.util.Map<UUID, List<GunSwivelBlockEntity>> on = new java.util.HashMap<>();
             for (GunSwivelBlockEntity swivel : GunSwivelBlockEntity.LOADED) {
                 if (swivel.getLevel() == level && swivel.turret() != null && !swivel.isRemoved()) {
                     map.putIfAbsent(swivel.turret(), swivel.getBlockPos());
+                    SubLevel under = Sable.HELPER.getContaining(level, swivel.getBlockPos());
+                    if (under != null) {
+                        on.computeIfAbsent(under.getUniqueId(), k -> new ArrayList<>()).add(swivel);
+                    }
                 }
             }
             bases = map;
+            swivelsOn = on;
             basesTime = now;
             basesLevel = level;
         }
         return bases;
+    }
+
+    private static final java.util.Map<UUID, UUID> LEGS = new java.util.HashMap<>();
+    private static long legsTime = Long.MIN_VALUE;
+    @org.jetbrains.annotations.Nullable
+    private static ServerLevel legsLevel;
+
+    /**
+     * The root structure of the vehicle {@code any} belongs to, like {@link #root}, and for a walker's leg (or a
+     * turret on one) the root of its body.
+     */
+    static SubLevel vehicle(ServerLevel level, SubLevel any) {
+        SubLevel root = root(level, any);
+        if (dev.letitwalk.walker.WalkerTracker.coreOf(root) != null) {
+            return root;
+        }
+        long now = level.getGameTime();
+        if (now != legsTime || level != legsLevel) {
+            LEGS.clear();
+            for (dev.letitwalk.content.WalkerCoreBlockEntity core : dev.letitwalkautopilot.util.WalkerTweaks.walkers()) {
+                SubLevel body = core.getLevel() != level || core.isRemoved() ? null
+                        : Sable.HELPER.getContaining(level, core.getBlockPos());
+                if (body == null) {
+                    continue;
+                }
+                for (dev.letitwalk.walker.LegRuntime leg : core.legs) {
+                    if (leg != null && leg.built != null) {
+                        for (UUID id : leg.built.segments) {
+                            LEGS.put(id, body.getUniqueId());
+                        }
+                    }
+                }
+            }
+            legsTime = now;
+            legsLevel = level;
+        }
+        UUID body = LEGS.get(root.getUniqueId());
+        SubLevelContainer container = body == null ? null : SubLevelContainer.getContainer(level);
+        SubLevel found = container == null ? null : container.getSubLevel(body);
+        return found == null || found.isRemoved() ? root : root(level, found);
     }
 
     /** The sub-level a turret is mounted on, followed down to the one that isn't a turret. */
@@ -259,12 +318,10 @@ public final class WariumCompat {
     /** Gun swivels on a sub-level (plot scan, with LOADED as fallback). */
     private static List<GunSwivelBlockEntity> swivelsOn(ServerLevel level, SubLevel part) {
         List<GunSwivelBlockEntity> out = dev.letitwalkautopilot.util.PlotScan.all(part, GunSwivelBlockEntity.class);
-        for (GunSwivelBlockEntity swivel : GunSwivelBlockEntity.LOADED) {
-            if (swivel.getLevel() == level && !swivel.isRemoved() && !out.contains(swivel)) {
-                SubLevel on = Sable.HELPER.getContaining(level, swivel.getBlockPos());
-                if (on != null && on.getUniqueId().equals(part.getUniqueId())) {
-                    out.add(swivel);
-                }
+        turretBases(level);
+        for (GunSwivelBlockEntity swivel : swivelsOn.getOrDefault(part.getUniqueId(), List.of())) {
+            if (!swivel.isRemoved() && !out.contains(swivel)) {
+                out.add(swivel);
             }
         }
         return out;
@@ -279,12 +336,12 @@ public final class WariumCompat {
             return WEAPONS.get(id);
         }
         List<BlockPos> found = new ArrayList<>();
-        BoundingBox3ic box = sub.getPlot().getBoundingBox();
-        for (BlockPos p : BlockPos.betweenClosed(box.minX(), box.minY(), box.minZ(), box.maxX(), box.maxY(), box.maxZ())) {
-            BlockState state = level.getBlockState(p);
-            if (!state.isAir() && (reloadTicks(state) >= 0 || loads(state) != null || state.is(HARDPOINT))) {
-                found.add(p.immutable());
-            }
+        dev.letitwalkautopilot.util.PlotScan.matching(sub,
+                state -> reloadTicks(state) >= 0 || loads(state) != null || state.is(HARDPOINT),
+                (p, state) -> found.add(p.immutable()));
+        if (WEAPONS.size() > 2048) {
+            WEAPONS.clear();
+            SCANNED.clear();
         }
         WEAPONS.put(id, found);
         SCANNED.put(id, now);
@@ -411,6 +468,9 @@ public final class WariumCompat {
             for (AmmoContainerBlockEntity container : containers) {
                 ItemStackHandler items = container.items();
                 for (int slot = 0; slot < items.getSlots() && loads < MAX_LOADS; slot++) {
+                    if (spent(items.getStackInSlot(slot))) {
+                        continue;   // an empty box: the gun would take it and be no better off
+                    }
                     // Keep feeding this slot while the gun keeps taking it.
                     while (loads < MAX_LOADS && !items.getStackInSlot(slot).isEmpty()
                             && MOD.equals(BuiltInRegistries.ITEM.getKey(items.getStackInSlot(slot).getItem()).getNamespace())) {
@@ -432,6 +492,15 @@ public final class WariumCompat {
         } finally {
             clear(loader);
         }
+    }
+
+    /** A machine gun box with no rounds in it (Warium keeps the count in the item's data). */
+    private static boolean spent(ItemStack stack) {
+        if (stack.isEmpty() || !BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath().endsWith("machine_gun_box")) {
+            return false;
+        }
+        var data = stack.get(net.minecraft.core.component.DataComponents.CUSTOM_DATA);
+        return data == null || data.copyTag().getDouble("Ammo") <= 0;
     }
 
     /** Drums and pods take one item per click up to their capacity; the rest are full after one load. */

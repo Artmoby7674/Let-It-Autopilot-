@@ -152,7 +152,7 @@ public final class PilotLock {
             SubLevelContainer container = SubLevelContainer.getContainer(lock.level);
             SubLevel sub = container == null ? null : container.getSubLevel(lock.sub);
             if (sub != null) {
-                walker = WariumCompat.root(lock.level, sub).getUniqueId();
+                walker = WariumCompat.vehicle(lock.level, sub).getUniqueId();
             }
         }
         return new WalkerGuns.Target(lock.point, 3, walker, entity);
@@ -162,6 +162,11 @@ public final class PilotLock {
     static Vec3 velocity(UUID root) {
         Lock lock = LOCKS.get(root);
         return lock == null ? Vec3.ZERO : lock.velocity;
+    }
+
+    static void forgetAll() {
+        LOCKS.clear();
+        OVERRIDES.clear();
     }
 
     /** The pilot clicked: lock onto what they look at, or let go if that is nothing they can lock. */
@@ -212,7 +217,7 @@ public final class PilotLock {
             }
             lock = new Lock(level, hitEntity.getUUID(), null, Vec3.ZERO, pilot.getUUID(), now);
         } else if (block != null && block.sub() != null && !own.contains(block.sub().getUniqueId())) {
-            UUID hitRoot = WariumCompat.root(level, block.sub()).getUniqueId();
+            UUID hitRoot = WariumCompat.vehicle(level, block.sub()).getUniqueId();
             if (!hitRoot.equals(root) && !own.contains(hitRoot)) {
                 lock = new Lock(level, null, block.sub().getUniqueId(), block.local(), pilot.getUUID(), now);
             }
@@ -273,7 +278,7 @@ public final class PilotLock {
         if (sub == null) {
             return null;
         }
-        return guidanceFor(level, WariumCompat.root(level, sub));
+        return guidanceFor(level, WariumCompat.vehicle(level, sub));
     }
 
     /**

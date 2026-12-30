@@ -57,6 +57,11 @@ public final class MissileGuidance {
     private MissileGuidance() {
     }
 
+    static void forgetAll() {
+        LIVE.clear();
+        MARKED.clear();
+    }
+
     /** The root structure of the vehicle a missile came out of, or null. */
     @Nullable
     static UUID launchedFrom(Entity missile) {
@@ -74,7 +79,7 @@ public final class MissileGuidance {
         if (!event.loadedFromDisk()) {
             SubLevel from = launcher(level, e.position());
             if (from != null) {
-                e.getPersistentData().putUUID(FROM, WariumCompat.root(level, from).getUniqueId());
+                e.getPersistentData().putUUID(FROM, WariumCompat.vehicle(level, from).getUniqueId());
             }
         }
         if (e.getPersistentData().hasUUID(FROM) && LIVE.size() < 1024) {
@@ -107,7 +112,7 @@ public final class MissileGuidance {
                 struck = dev.ryanhcode.sable.Sable.HELPER.getContaining(target);
             }
         }
-        if (struck != null && WariumCompat.root(level, struck).getUniqueId().equals(from)) {
+        if (struck != null && WariumCompat.vehicle(level, struck).getUniqueId().equals(from)) {
             event.setCanceled(true);
         }
     }
@@ -153,7 +158,7 @@ public final class MissileGuidance {
                     }
                     AABB vehicle = null;
                     if (seat != null) {
-                        SubLevel root = WariumCompat.root(level, seat);
+                        SubLevel root = WariumCompat.vehicle(level, seat);
                         mine.add(root.getUniqueId());
                         for (SubLevel part : WariumCompat.parts(level, root)) {
                             var bb = part.boundingBox();
@@ -205,7 +210,9 @@ public final class MissileGuidance {
             if (!box.contains(at)) {
                 continue;
             }
-            double d = box.getCenter().distanceToSqr(at);
+            // Inside one beats beside another; among those as near, the one whose middle is nearest.
+            AABB tight = box.deflate(LAUNCH_REACH);
+            double d = tight.distanceToSqr(at) * 1.0e6 + tight.getCenter().distanceToSqr(at);
             if (d < bestSq) {
                 bestSq = d;
                 best = sub;

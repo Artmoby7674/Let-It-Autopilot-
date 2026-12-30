@@ -87,7 +87,7 @@ public final class LockMarker {
         if (!visible || mc.options.hideGui || mc.screen != null) {
             return;
         }
-        GuiGraphics g = event.getGuiGraphics();
+        GuiGraphics g = GuiTextures.onTop(event.getGuiGraphics());
         Font font = mc.font;
         int x = Math.round((ndcX + 1f) * 0.5f * g.guiWidth());
         int y = Math.round((1f - ndcY) * 0.5f * g.guiHeight());

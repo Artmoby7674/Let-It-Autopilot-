@@ -27,7 +27,12 @@ final class DhRaycast {
         if (world == null || terrain == null || !world.worldLoaded()) {
             return null;
         }
-        IDhApiLevelWrapper level = world.getSinglePlayerLevel();   // the level this client is in
+        IDhApiLevelWrapper level;
+        try {
+            level = world.getSinglePlayerLevel();   // the level this client is in
+        } catch (IllegalStateException e) {
+            return null;   // leaving the world just now
+        }
         if (level == null) {
             return null;
         }

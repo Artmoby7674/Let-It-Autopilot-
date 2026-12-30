@@ -38,7 +38,7 @@ public final class BehaviorNames {
     @SubscribeEvent
     public static void onDatapackSync(OnDatapackSyncEvent event) {
         AutopilotNetwork.BehaviorListPayload payload = new AutopilotNetwork.BehaviorListPayload(
-                WalkerBehaviors.names().stream().limit(256).toList());
+                WalkerBehaviors.names().stream().filter(n -> n.length() <= 64).limit(256).toList());
         event.getRelevantPlayers().forEach(p -> PacketDistributor.sendToPlayer(p, payload));
     }
 }

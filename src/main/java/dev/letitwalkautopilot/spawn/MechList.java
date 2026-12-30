@@ -67,6 +67,8 @@ public final class MechList {
         }
     }
 
+    /** The file is there but could not be read (a typo): it is kept aside before anything is written over it. */
+    private static boolean unreadable;
     private static List<Entry> cache;
     private static FileTime cacheTime;
 
@@ -92,10 +94,12 @@ public final class MechList {
             }
             cache = list;
             cacheTime = time;
+            unreadable = false;
         } catch (IOException | RuntimeException e) {
             LetItWalkAutopilot.LOGGER.warn("Could not read {}: no wild mechs from it until it is fixed", f, e);
             cache = new ArrayList<>();
             cacheTime = null;
+            unreadable = true;
         }
         return cache;
     }
@@ -135,7 +139,16 @@ public final class MechList {
         root.add("mechs", mechs);
         Path f = file();
         Files.createDirectories(f.getParent());
-        Files.writeString(f, GSON.toJson(root), StandardCharsets.UTF_8);
+        if (unreadable && Files.exists(f)) {
+            Path aside = f.resolveSibling("mechs.json.bak");
+            Files.copy(f, aside, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            LetItWalkAutopilot.LOGGER.warn("{} could not be read: the old file is kept as {}", f, aside);
+        }
+        // Written next to it first, so a crash halfway never leaves half a file.
+        Path fresh = f.resolveSibling("mechs.json.new");
+        Files.writeString(fresh, GSON.toJson(root), StandardCharsets.UTF_8);
+        Files.move(fresh, f, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        unreadable = false;
         cache = null;
     }
 

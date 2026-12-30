@@ -18,7 +18,9 @@ import org.spongepowered.asm.mixin.injection.At;
         "com.wariumce.block.RocketPodBlock",
         "com.wariumce.block.LargeRocketPodBlock",
         "com.wariumce.block.StrikeSpearMissileHardpointBlock",
-        "com.wariumce.block.RadarSpearMissileHardpointBlock"
+        "com.wariumce.block.RadarSpearMissileHardpointBlock",
+        "com.wariumce.block.SeekerSpearMissileHardpointBlock",
+        "com.wariumce.block.FireSpearMissileHardpointBlock"
 }, remap = false)
 public abstract class WariumPulseFireMixin {
 

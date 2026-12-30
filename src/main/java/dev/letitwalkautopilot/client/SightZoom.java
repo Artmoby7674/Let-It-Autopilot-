@@ -11,8 +11,9 @@ import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.event.ViewportEvent;
 
 /**
- * While the sights are up, "Toggle Zoom" (the sprint key by default) or holding "Hold Zoom" (unbound by default), both
- * under Let It Autopilot in Controls, zooms in smoothly onto the main sight (it sits at the centre of the screen, so a
+ * While the sights are up, "Toggle Zoom" (left Ctrl by default) or holding "Hold Zoom" (unbound by default), both
+ * under Let It Autopilot in Controls, once for walkers and once for control blocks, zooms in smoothly onto the main
+ * sight (it sits at the centre of the screen, so a
  * narrower view zooms onto it). The mouse slows down with the zoom. Right click, using a controller, locks onto what
  * is under the sight (see SwivelControl) and does nothing else meanwhile.
  */
@@ -33,17 +34,51 @@ public final class SightZoom {
     public static void onClientTick(ClientTickEvent.Post event) {
         Minecraft mc = Minecraft.getInstance();
         boolean up = mc.player != null && AimCrosshair.sightsUp();
-        while (WeaponKeys.ZOOM_TOGGLE.consumeClick()) {
-            if (up && mc.screen == null) {
-                toggled = !toggled;
-            }
+        if (!WeaponSelect.down(mc, mc.options.keyUse.getKey())) {
+            lockSent = false;
         }
         if (!up) {
             toggled = false;   // lowering the sights ends the zoom
         }
-        boolean held = up && mc.screen == null && (toggled || WeaponKeys.ZOOM_HOLD.isDown());
+        boolean held = up && mc.screen == null && (toggled
+                || WeaponSelect.pressed(mc, WeaponKeys.current().zoomHold()));
         target = held ? (dev.letitwalkautopilot.config.AutopilotClientConfig.SPEC.isLoaded()
                 ? dev.letitwalkautopilot.config.AutopilotClientConfig.ZOOM.get() : 4.0) : 1.0;
+    }
+
+    private static boolean toggleDown;
+    /** The toggle key went down but is also held for the weapon list's keys: it counts when let go, if alone. */
+    private static boolean toggleWaits;
+    /** The held right click already locked. */
+    private static boolean lockSent;
+
+    /**
+     * The toggle is read from the keyboard itself: typewriters swallow key presses, and Minecraft's own key handling
+     * ignores a key like Shift or Ctrl set on its own, or any key while one of those is held.
+     */
+    @SubscribeEvent
+    public static void onFrame(net.neoforged.neoforge.client.event.RenderFrameEvent.Pre event) {
+        Minecraft mc = Minecraft.getInstance();
+        WeaponKeys.Set keys = WeaponKeys.current();
+        boolean listening = mc.player != null && mc.screen == null && mc.isWindowActive() && AimCrosshair.sightsUp();
+        boolean down = listening && WeaponSelect.pressed(mc, keys.zoomToggle());
+        if (!listening) {
+            toggleWaits = false;
+        } else if (down && !toggleDown) {
+            if (keys.previous().getKeyModifier().matches(keys.zoomToggle().getKey())
+                    || keys.next().getKeyModifier().matches(keys.zoomToggle().getKey())) {
+                toggleWaits = true;   // Shift for the zoom and Shift + Z for the list, say
+            } else {
+                toggled = !toggled;
+            }
+        } else if (toggleWaits && (WeaponSelect.down(mc, keys.previous().getKey())
+                || WeaponSelect.down(mc, keys.next().getKey()))) {
+            toggleWaits = false;   // it was for the list
+        } else if (toggleWaits && !down) {
+            toggleWaits = false;
+            toggled = !toggled;
+        }
+        toggleDown = down;
     }
 
     @SubscribeEvent
@@ -90,6 +125,10 @@ public final class SightZoom {
         if (event.isUseItem() && AimCrosshair.sightsUp() && dev.letitwalkautopilot.network.GunSight.controlling()) {
             event.setCanceled(true);
             event.setSwingHand(false);
+            if (lockSent) {
+                return;   // still the same click: Minecraft repeats it while the button is held
+            }
+            lockSent = true;
             net.neoforged.neoforge.network.PacketDistributor.sendToServer(
                     dev.letitwalkautopilot.network.AutopilotNetwork.LockClickPayload.INSTANCE);
         }

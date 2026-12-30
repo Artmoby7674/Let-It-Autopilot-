@@ -25,7 +25,8 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * A pilot's own weapon selection. The pilot is sent the weapons of the walker they pilot, grouped by kind; they pick
+ * A pilot's own weapon selection. Whoever aims gun swivels from a controller gets the same, for the guns on the turrets
+ * bound to it. The pilot is sent the weapons of the walker they pilot, grouped by kind; they pick
  * one kind on their screen (or None), and while they hold left click every gun of that kind on the walker and its
  * turrets fires (a held signal for rapid-fire guns, one pulse per click for cannons and rocket pods). The selected guns
  * aim at the pilot's main sight as far as their cone allows. While a kind is selected, left click never breaks or
@@ -42,11 +43,22 @@ public final class PilotWeapons {
     private static final java.util.Set<UUID> CLICKED = new java.util.HashSet<>();
 
     private static final Map<UUID, Choice> CHOICES = new HashMap<>();
-    private static final Map<UUID, List<AutopilotNetwork.WeaponGroup>> SENT = new HashMap<>();
     /** Pilots whose current click already fired the pulse guns. */
     private static final Map<UUID, Boolean> PULSED = new HashMap<>();
 
     private PilotWeapons() {
+    }
+
+    static void forget(UUID player) {
+        CLICKED.remove(player);
+        CHOICES.remove(player);
+        PULSED.remove(player);
+    }
+
+    static void forgetAll() {
+        CLICKED.clear();
+        CHOICES.clear();
+        PULSED.clear();
     }
 
     /** From the pilot's client: the kind they selected ("" for None) and whether left click is down. */
@@ -70,6 +82,9 @@ public final class PilotWeapons {
     /** Whether a turret (with the turrets on it) carries a gun of this kind. */
     static boolean carries(ServerLevel level, SubLevel turret, String id) {
         for (SubLevel p : WariumCompat.parts(level, turret)) {
+            if (id.equals(BigCannonGuns.ID) && BigCannonGuns.carries(level, p)) {
+                return true;
+            }
             for (WalkerGuns.Gun gun : WalkerGuns.guns(level, p)) {
                 if (id.equals(BuiltInRegistries.BLOCK.getKey(level.getBlockState(gun.pos()).getBlock()).toString())) {
                     return true;
@@ -79,10 +94,21 @@ public final class PilotWeapons {
         return false;
     }
 
+    /** Whether a turret (with the turrets on it) carries anything the weapon list shows. */
+    static boolean armedTurret(ServerLevel level, SubLevel turret) {
+        for (SubLevel p : WariumCompat.parts(level, turret)) {
+            if (BigCannonGuns.carries(level, p) || !WalkerGuns.guns(level, p).isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Whether this pilot has a weapon selected, so their left click belongs to it. */
     static boolean armed(ServerPlayer player) {
         Choice c = CHOICES.get(player.getUUID());
-        return c != null && !c.id().isEmpty() && WalkerPilots.coreOf(player) != null;
+        return c != null && !c.id().isEmpty() 
+                && (WalkerPilots.coreOf(player) != null || SwivelControl.controls(player));
     }
 
     @SubscribeEvent
@@ -90,12 +116,11 @@ public final class PilotWeapons {
         boolean list = event.getServer().getTickCount() % LIST_INTERVAL == 0;
         WalkerPilots.forEachPiloted((core, pilot) -> {
             ServerLevel level = (ServerLevel) core.getLevel();
-            if (list) {
-                List<AutopilotNetwork.WeaponGroup> groups = groups(level, core);
-                if (!groups.equals(SENT.get(pilot.getUUID()))) {
-                    SENT.put(pilot.getUUID(), groups);
-                    PacketDistributor.sendToPlayer(pilot, new AutopilotNetwork.WeaponListPayload(groups));
-                }
+            if (list || BigCannonGuns.changed(level)) {
+                // Every time, changed or not: their client forgets the list whenever they let go of the controls.
+                SubLevel body = Sable.HELPER.getContaining(level, core.getBlockPos());
+                PacketDistributor.sendToPlayer(pilot, new AutopilotNetwork.WeaponListPayload(body == null ? List.of()
+                        : groups(level, WariumCompat.parts(level, WariumCompat.root(level, body)))));
             }
             PilotLock.seen(level, core, pilot);
             Choice choice = CHOICES.get(pilot.getUUID());
@@ -103,23 +128,28 @@ public final class PilotWeapons {
                 use(level, core, pilot, choice);
             }
         });
-        if (list) {
-            // Forget pilots who stopped, so they get their list again next time.
-            SENT.keySet().removeIf(id -> {
-                ServerPlayer p = event.getServer().getPlayerList().getPlayer(id);
-                return p == null || WalkerPilots.coreOf(p) == null;
-            });
-        }
+        SwivelControl.forEachControlling(event.getServer(), (user, parts) -> {
+            if (WalkerPilots.coreOf(user) != null) {
+                return;   // piloting too: the walker's own list is theirs
+            }
+            ServerLevel level = user.serverLevel();
+            if (list || BigCannonGuns.changed(level)) {
+                PacketDistributor.sendToPlayer(user, new AutopilotNetwork.WeaponListPayload(groups(level, parts)));
+            }
+            Choice choice = CHOICES.get(user.getUUID());
+            if (choice != null && !choice.id().isEmpty()) {
+                CLICKED.remove(user.getUUID());   // they lock with right click
+                Vec3 lock = PilotLock.point(user.getUUID());
+                shoot(level, user, choice, parts, lock != null ? lock : SwivelControl.lookSpot(level, user),
+                        lock != null);
+            }
+        });
     }
 
-    /** The walker's weapons by kind (block), small guns first. */
-    private static List<AutopilotNetwork.WeaponGroup> groups(ServerLevel level, WalkerCoreBlockEntity core) {
-        SubLevel body = Sable.HELPER.getContaining(level, core.getBlockPos());
-        if (body == null) {
-            return List.of();
-        }
+    /** The weapons on these structures by kind (block), small guns first. */
+    private static List<AutopilotNetwork.WeaponGroup> groups(ServerLevel level, List<SubLevel> parts) {
         Map<String, int[]> counts = new LinkedHashMap<>();   // id -> {tier, count}
-        for (SubLevel part : WariumCompat.parts(level, WariumCompat.root(level, body))) {
+        for (SubLevel part : parts) {
             for (WalkerGuns.Gun gun : WalkerGuns.guns(level, part)) {
                 String id = BuiltInRegistries.BLOCK.getKey(level.getBlockState(gun.pos()).getBlock()).toString();
                 counts.computeIfAbsent(id, k -> new int[]{gun.tier(), 0})[1]++;
@@ -134,6 +164,10 @@ public final class PilotWeapons {
                 break;
             }
             out.add(new AutopilotNetwork.WeaponGroup(e.getKey(), e.getValue()[1]));
+        }
+        AutopilotNetwork.WeaponGroup cannons = BigCannonGuns.group(level, parts);
+        if (cannons != null && out.size() < AutopilotNetwork.MAX_WEAPON_GROUPS) {
+            out.add(cannons);
         }
         return out;
     }
@@ -156,6 +190,10 @@ public final class PilotWeapons {
                 WalkerGuns.lockTarget(root.getUniqueId(), lock.point(), now);
                 List<SubLevel> parts = WariumCompat.parts(level, root);
                 java.util.Set<java.util.UUID> own = WalkerGuns.own(parts);
+                if (choice.id().equals(BigCannonGuns.ID)) {
+                    BigCannonGuns.fireAt(level, parts, lock, own);
+                    return;
+                }
                 for (SubLevel part : parts) {
                     Pose3dc pose = part.logicalPose();
                     for (WalkerGuns.Gun gun : WalkerGuns.guns(level, part)) {
@@ -163,6 +201,7 @@ public final class PilotWeapons {
                         if (choice.id().equals(BuiltInRegistries.BLOCK.getKey(level.getBlockState(gun.pos()).getBlock()).toString())
                                 && WalkerGuns.inRange(pose, gun, lock.point())
                                 && WalkerGuns.aimAt(level, pose, gun.pos(), lock.point())
+                                && WalkerGuns.due(gun, now)
                                 && WalkerGuns.clearShot(level, body, part, pose, gun, lock, own)) {
                             WalkerGuns.fire(level, gun, now);
                         }
@@ -173,17 +212,42 @@ public final class PilotWeapons {
         }
         CLICKED.remove(pilot.getUUID());
         PilotLock.drop(level, core, pilot);   // not in Weapons Control: no lock
-        Vec3 target = TurretAim.lookSpot(level, pilot, core);
+        shoot(level, pilot, choice, WariumCompat.parts(level, WariumCompat.root(level, body)),
+                TurretAim.lookSpot(level, pilot, core), false);
+    }
+
+    /**
+     * Aims the guns of the selected kind on these structures at {@code target}, and fires them while left click is
+     * held. {@code locked}: the target is the player's lock, which Anti-Air guns lead (as their turrets do) and
+     * Artillery ignores for the look.
+     */
+    private static void shoot(ServerLevel level, ServerPlayer pilot, Choice choice, List<SubLevel> parts, Vec3 target,
+                              boolean locked) {
+        long now = level.getGameTime();
         boolean pulse = choice.held() && PULSED.putIfAbsent(pilot.getUUID(), true) == null;
-        for (SubLevel part : WariumCompat.parts(level, WariumCompat.root(level, body))) {
+        if (choice.id().equals(BigCannonGuns.ID)) {
+            if (pulse) {
+                BigCannonGuns.fire(level, pilot, parts);
+            }
+            return;
+        }
+        for (SubLevel part : parts) {
             Pose3dc pose = part.logicalPose();
+            GunType type = locked ? GunSwivelBlockEntity.typeOf(part.getUniqueId()) : GunType.DEFAULT;
             for (WalkerGuns.Gun gun : WalkerGuns.guns(level, part)) {
                 if (!choice.id().equals(BuiltInRegistries.BLOCK.getKey(level.getBlockState(gun.pos()).getBlock()).toString())) {
                     continue;
                 }
-                WalkerGuns.aim(level, pose, gun.pos(), dev.letitwalkautopilot.util.Ballistics.aimPoint(
-                        pose.transformPosition(Vec3.atCenterOf(gun.pos())), target,
-                        TurretAim.wariumSpeed(level, gun.pos())));
+                Vec3 from = pose.transformPosition(Vec3.atCenterOf(gun.pos()));
+                float speed = TurretAim.wariumSpeed(level, gun.pos());
+                Vec3 at = target;
+                if (type == GunType.ARTILLERY) {
+                    at = SwivelControl.lookSpot(level, pilot);
+                } else if (type == GunType.ANTI_AIR) {
+                    at = TurretAim.lead(target, PilotLock.velocity(pilot.getUUID()), from, speed,
+                            dev.letitwalkautopilot.util.Ballistics.WARIUM_DRAG);
+                }
+                WalkerGuns.aim(level, pose, gun.pos(), dev.letitwalkautopilot.util.Ballistics.aimPoint(from, at, speed));
                 if (!choice.held()) {
                     continue;
                 }

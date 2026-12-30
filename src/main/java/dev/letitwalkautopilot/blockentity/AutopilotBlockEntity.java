@@ -59,6 +59,8 @@ public class AutopilotBlockEntity extends BlockEntity {
     public static final int BEHAVIOR_GUARDIAN = 4;
     public static final String[] BEHAVIOR_NAMES = {"Passive", "Aggressive", "Cautious", "Skittish", "Guardian"};
 
+    /** Without a working walker this many ticks, the walker counts as gone. */
+    private static final int CORE_GONE = 200;
     private static final int GEAR_CAP = 1;        // wander stays slow so it looks like it is strolling
     private static final int TOP_GEAR = 4;
     private static final int MIN_GEAR = 1;        // gear 2 as shown in game        // LIW gears 0-4, shown as 1-5; capped by the shaft's RPM
@@ -77,6 +79,8 @@ public class AutopilotBlockEntity extends BlockEntity {
     private static final double TURN_GAIN = 0.2;   // turn per radian of error, sent every tick
     private static final double TURN_EASE = 0.004; // most the turn rate may change per tick (0 to full in 15 ticks)
     private static final double MAX_TURN = 0.06;    // manual piloting sends at most about 0.22 rad per tick (turn byte 127 / 10 degrees)
+    /** The most one unit of turn command is believed to turn a walker (about 1 is normal). */
+    private static final double MAX_RESPONSE = 4.0;
     private static final double WAYPOINT_STEP = 3.0;
     private static final double WAYPOINT_REACH = 1.2;
     private static final int WAYPOINT_INTERVAL = 10;
@@ -89,6 +93,10 @@ public class AutopilotBlockEntity extends BlockEntity {
     private static final int ROUTE_INTERVAL = 100;          // re-plan the long route every 5 seconds
     private static final int ROUTE_RADIUS = 128;
     private static final int ROUTE_NODE_LIMIT = 12000;
+    /** The limit when the goal itself cannot be stood on: only a way towards it is looked for. */
+    private static final int ROUTE_NODE_LIMIT_BLOCKED = 2500;
+    /** Fewest ticks between two route plans. */
+    private static final int ROUTE_GAP = 20;
     private static final double TRIP_ARRIVE = 4.0;
     private static final double WATER_COST_HOVER = 4.0;
     private static final double WATER_COST_SWIM = 30.0;
@@ -130,6 +138,7 @@ public class AutopilotBlockEntity extends BlockEntity {
     private int gearTimer;
     private double turnSmoothed;
     private double lastTurnCommand;
+    private long lastTurnTime;
     private double turnResponse = -1;    // measured: radians the body turns per tick per unit of turn command
     private Vec3 lastForward;
     private net.minecraft.world.item.ItemStack playerId = net.minecraft.world.item.ItemStack.EMPTY;   // bound card
@@ -170,6 +179,11 @@ public class AutopilotBlockEntity extends BlockEntity {
     private int routeIndex;
     private Vec3 routeGoal;
     private int routeTimer;
+    private long routePlanned = Long.MIN_VALUE / 2;
+    /** The route point it can walk straight to (looked for again every few ticks), and the route that is on. */
+    private int routeAim;
+    private int routeAimTimer;
+    private List<Vec3> routeAimFrom;
 
     public AutopilotBlockEntity(BlockPos pos, BlockState state) {
         super(AutopilotBlocks.BLOCK_ENTITY.get(), pos, state);
@@ -262,7 +276,8 @@ public class AutopilotBlockEntity extends BlockEntity {
         }
         // Player mechs stay loaded while active. Wild mechs load like the area around them, except an aggressive
         // one chasing a player, which stays loaded until it gives up.
-        boolean wantLoad = !wild || chasing || onTrip || fleeTicks > 0;
+        // Without a working walker for a while (a wreck, an autopilot on a ship) there is nothing to keep loaded.
+        boolean wantLoad = (!wild || chasing || onTrip || fleeTicks > 0) && coreMissingTicks <= CORE_GONE;
         if (wantLoad && !forceLoaded) {
             SubLevel own = Sable.HELPER.getContaining(level, worldPosition);
             if (own != null) {
@@ -273,7 +288,7 @@ public class AutopilotBlockEntity extends BlockEntity {
         } else if (!wantLoad && (forceLoaded || !forceChecked)) {
             releaseForceLoad(level);
         }
-        if (linkTimer-- <= 0 || linkedCore == null || !isCore(level, linkedCore)) {
+        if (--linkTimer <= 0 || linkedCore != null && !isCore(level, linkedCore)) {
             linkedCore = findCore(level);
             linkTimer = 40;
         }
@@ -283,9 +298,10 @@ public class AutopilotBlockEntity extends BlockEntity {
             setSignals(0, 0, 0, 0);
             // No working walker for 10 seconds: a trip ends (so nothing stays loaded forever), and a wild mech whose
             // core was wrecked or disassembled counts as defeated.
-            if ((onTrip || (wild && hadCore)) && ++coreMissingTicks > 200) {
-                if (wild) {
+            if (coreMissingTicks <= CORE_GONE && ++coreMissingTicks > CORE_GONE) {
+                if (wild && hadCore) {
                     defeat(level);
+                    mode = MODE_OFF;   // a wreck: nothing left to walk
                 }
                 if (onTrip) {
                     endTrip(level);
@@ -298,6 +314,9 @@ public class AutopilotBlockEntity extends BlockEntity {
         if (dev.letitwalkautopilot.weapon.WalkerPilots.pilot(level, core) != null) {
             // A player is on the controls: the autopilot stands aside and leaves everything to them.
             setSignals(0, 0, 0, 0);
+            if (!wild) {
+                homePoint = null;   // home is wherever they leave it
+            }
             return;
         }
         SubLevel sub = Sable.HELPER.getContaining(level, worldPosition);
@@ -313,6 +332,7 @@ public class AutopilotBlockEntity extends BlockEntity {
         Vec3 forward = pose.forward(core.getBlockState().getValue(WalkerCoreBlock.FACING));
         if (homePoint == null) {
             homePoint = mech;
+            setChanged();
         }
         if (!calibrated) {
             calibrate(core, level, forward);
@@ -328,7 +348,7 @@ public class AutopilotBlockEntity extends BlockEntity {
             if (!onTrip) {
                 checkIncomingFire(level, sub, mech);
             }
-            if (traits().hunts() && !onTrip) {
+            if ((traits().hunts() || chasing) && !onTrip) {
                 updateChase(level, mech);
             }
         } else if (!onTrip) {
@@ -428,7 +448,7 @@ public class AutopilotBlockEntity extends BlockEntity {
         double wanted = Mth.clamp(error * TURN_GAIN, -cap, cap);
         turnSmoothed += Mth.clamp(wanted - turnSmoothed, -TURN_EASE, TURN_EASE);
         lastTurnCommand = turnSmoothed;
-        double turn = turnSmoothed * turnDirection * AutopilotConfig.TURN_SIGN.get();
+        double turn = turnSmoothed * turnDirection * turnSign();
         if (waypoint == null) {
             // No clear way ahead: stop walking but keep turning toward the target. After a while pick a new wander point.
             walking = false;
@@ -449,7 +469,7 @@ public class AutopilotBlockEntity extends BlockEntity {
                     mode, walking, waypoint != null, String.format("%.1f", dist), String.format("%.2f", rel),
                     core.isPowered(), core.getSpeed());
         }
-        updateSignals(mech, forward, toTarget);
+        updateSignals(sub, forward, toTarget);
     }
 
     /**
@@ -470,9 +490,9 @@ public class AutopilotBlockEntity extends BlockEntity {
         }
         turnSmoothed += Mth.clamp(wanted - turnSmoothed, -TURN_EASE, TURN_EASE);
         lastTurnCommand = turnSmoothed;
-        drive(core, level, 0, turnSmoothed * turnDirection * AutopilotConfig.TURN_SIGN.get());
+        drive(core, level, 0, turnSmoothed * turnDirection * turnSign());
         if (toTarget != null) {
-            updateSignals(mech, forward, toTarget);
+            updateSignals(sub, forward, toTarget);
         } else {
             setSignals(0, 0, 0, 0);
         }
@@ -638,14 +658,24 @@ public class AutopilotBlockEntity extends BlockEntity {
         if (directLine) {
             return new Vec3(target.x, mech.y, target.z);
         }
-        if (route == null || --routeTimer <= 0 || routeGoal == null
-                || Math.hypot(routeGoal.x - target.x, routeGoal.z - target.z) > 6) {
+        double toTarget = Math.hypot(target.x - mech.x, target.z - mech.z);
+        // A target that moves is planned for again once it has gone far enough to matter, and never more often than
+        // every ROUTE_GAP ticks: planning is by far the heaviest thing an autopilot does.
+        boolean moved = routeGoal == null || Math.hypot(routeGoal.x - target.x, routeGoal.z - target.z)
+                > Math.max(6, toTarget * 0.15);
+        routeTimer--;
+        long now = level.getGameTime();
+        if ((route == null || routeTimer <= 0 || moved) && (now - routePlanned >= ROUTE_GAP || now < routePlanned)) {
+            routePlanned = now;
             route = planRoute(level, core, mech, target, half * 2);
             routeIndex = 0;
             routeGoal = target;
             // Re-plan more often near the goal, where the grid gets finer.
-            routeTimer = Math.hypot(target.x - mech.x, target.z - mech.z) < half * 8 ? ROUTE_INTERVAL / 2
+            routeTimer = toTarget < half * 8 ? ROUTE_INTERVAL / 2
                     : ROUTE_INTERVAL;
+        }
+        if (route == null) {
+            return null;
         }
         double reach = Math.max(3.0, half * 0.6);
         while (routeIndex < route.size()
@@ -657,14 +687,19 @@ public class AutopilotBlockEntity extends BlockEntity {
         }
         // String-pulling: aim at the furthest route point the mech can reach in a straight line, so it cuts across
         // the grid path's corners instead of zig-zagging along it.
-        Vec3 p = route.get(routeIndex);
-        for (int j = route.size() - 1; j > routeIndex; j--) {
-            Vec3 q = route.get(j);
-            if (Math.hypot(q.x - mech.x, q.z - mech.z) <= LINE_LOOKAHEAD && clearLine(level, mech, q)) {
-                p = q;
-                break;
+        if (routeAim < routeIndex || routeAim >= route.size() || routeAimFrom != route || --routeAimTimer <= 0) {
+            routeAimTimer = AIM_INTERVAL;
+            routeAimFrom = route;
+            routeAim = routeIndex;
+            for (int j = route.size() - 1; j > routeIndex; j--) {
+                Vec3 q = route.get(j);
+                if (Math.hypot(q.x - mech.x, q.z - mech.z) <= LINE_LOOKAHEAD && clearLine(level, mech, q)) {
+                    routeAim = j;
+                    break;
+                }
             }
         }
+        Vec3 p = route.get(routeAim);
         return new Vec3(p.x, mech.y, p.z);
     }
 
@@ -723,10 +758,18 @@ public class AutopilotBlockEntity extends BlockEntity {
         // reasonable way around wins, but still possible when water is the only way (oceans).
         double waterCost = jetFeet ? WATER_COST_HOVER
                 : AutopilotConfig.ALLOW_SWIMMING.get() ? WATER_COST_SWIM : Double.POSITIVE_INFINITY;
-        AStarPlanner planner = new AStarPlanner(Math.max(16, ROUTE_RADIUS / cell), waterCost, Integer.MAX_VALUE / 4,
-                ROUTE_NODE_LIMIT);
-        AStarPlanner.Result result = planner.plan(terrain, 0, 0,
-                terrain.cellOf(target.x, true), terrain.cellOf(target.z, false));
+        int radius = Math.max(16, ROUTE_RADIUS / cell);
+        // A goal past the search radius: head for the edge in its direction.
+        double pull = Math.min(1, (radius - 2.0) * cell / Math.max(1, toGoal));
+        int[] wanted = {terrain.cellOf(mech.x + (target.x - mech.x) * pull, true),
+                terrain.cellOf(mech.z + (target.z - mech.z) * pull, false)};
+        int[] goal = terrain.freeNear(wanted[0], wanted[1], area / cell + 3);
+        AStarPlanner planner = new AStarPlanner(radius, waterCost, Integer.MAX_VALUE / 4,
+                goal == null ? ROUTE_NODE_LIMIT_BLOCKED : ROUTE_NODE_LIMIT);
+        if (goal == null) {
+            goal = wanted;
+        }
+        AStarPlanner.Result result = planner.plan(terrain, 0, 0, goal[0], goal[1]);
         List<Vec3> points = new ArrayList<>();
         for (int i = 1; i < result.path().size(); i++) {
             int[] c = result.path().get(i);
@@ -746,10 +789,18 @@ public class AutopilotBlockEntity extends BlockEntity {
      */
     private double turnCap(Vec3 forward) {
         double limit = Math.toRadians(AutopilotConfig.MAX_TURN_DEGREES.get()) / 20.0;   // radians per tick
+        long now = level.getGameTime();
+        if (now - lastTurnTime != 1) {
+            // Someone else moved it, or it stood still, since the last look: that turn was not this command's.
+            lastForward = null;
+            lastTurnCommand = 0;
+            turnSmoothed = 0;
+        }
+        lastTurnTime = now;
         double rate = lastForward == null ? 0 : Math.abs(Steering.signedAngle(lastForward, forward));
         lastForward = forward;
-        if (Math.abs(lastTurnCommand) > 0.003 && rate > 1e-4) {
-            double sample = rate / Math.abs(lastTurnCommand);
+        if (Math.abs(lastTurnCommand) > Math.min(0.003, limit / MAX_RESPONSE / 2) && rate > 1e-4) {
+            double sample = Math.min(MAX_RESPONSE, rate / Math.abs(lastTurnCommand));
             turnResponse = turnResponse < 0 ? sample : turnResponse * 0.9 + sample * 0.1;
         }
         // Until the walker has been measured, start with a small command.
@@ -863,6 +914,7 @@ public class AutopilotBlockEntity extends BlockEntity {
         wild = true;
         wildId = id;
         wildSize = sizeClass;
+        homePoint = null;   // its home is here, not where the build was saved
         setChanged();
     }
 
@@ -871,9 +923,13 @@ public class AutopilotBlockEntity extends BlockEntity {
     }
 
     /** A player took this mech over (autopilot screen or Walker Plan). A wild one counts as defeated. */
-    public void claim(ServerLevel level) {
+    public void claim(ServerLevel level, net.minecraft.world.entity.player.Player player) {
         if (wild) {
             defeat(level);
+            homePoint = null;
+        }
+        if (linkedCore != null) {
+            dev.letitwalkautopilot.compat.WalkerOwners.claim(level, linkedCore, player.getUUID(), false);
         }
     }
 
@@ -919,6 +975,12 @@ public class AutopilotBlockEntity extends BlockEntity {
         PENDING_DEFEATS.add(new PendingDefeat(level, id, at, level.getGameTime() + 20));
     }
 
+    /** The server stopped: nothing of its worlds is kept. */
+    public static void forgetAll() {
+        PENDING_DEFEATS.clear();
+        LOADED_WILD.clear();
+    }
+
     /** Called every server tick. */
     public static void tickPendingDefeats() {
         if (PENDING_DEFEATS.isEmpty()) {
@@ -948,6 +1010,7 @@ public class AutopilotBlockEntity extends BlockEntity {
         super.onLoad();
         if (level != null && !level.isClientSide) {
             LOADED_WILD.add(this);
+            gunTimer = worldPosition.hashCode() & 3;   // not every walker's guns in the same tick
         }
     }
 
@@ -982,6 +1045,9 @@ public class AutopilotBlockEntity extends BlockEntity {
                 MechWorldData.get(level.getServer()).fled();
             }
             return;
+        }
+        if (!traits().hunts()) {
+            return;   // only chases who shot it
         }
         ServerPlayer best = null;
         double bestDist = traits().aggroRange();
@@ -1176,6 +1242,16 @@ public class AutopilotBlockEntity extends BlockEntity {
                 return p;
             }
             case MODE_WANDER: {
+                double keepAway = wild ? traits().avoidPlayers() : 0;
+                if (keepAway > 0) {
+                    // Wild and shy: walks away from any player who comes close.
+                    ServerPlayer close = nearestPlayer(level, mech, Math.max(keepAway, Steering.size(sub)));
+                    if (close != null && !close.isSpectator() && !isOnMech(close, sub)) {
+                        wanderPoint = null;
+                        Vec3 away = Steering.horizontal(mech.subtract(close.position()));
+                        return mech.add(away.scale(Math.max(12, Steering.size(sub) * 2)));
+                    }
+                }
                 // Walk to a point, then stand still for a few seconds before picking the next one.
                 if (pauseTicks > 0) {
                     pauseTicks--;
@@ -1211,6 +1287,11 @@ public class AutopilotBlockEntity extends BlockEntity {
         }
     }
 
+    /** The configured direction: only its sign counts. */
+    private static double turnSign() {
+        return AutopilotConfig.TURN_SIGN.get() < 0 ? -1 : 1;
+    }
+
     /** Sends this tick's input. Walking speed is capped at gear 1 and never above what the shaft's RPM allows. */
     private void drive(WalkerCoreBlockEntity core, ServerLevel level, int forward, double turn) {
         long now = level.getGameTime();
@@ -1219,6 +1300,7 @@ public class AutopilotBlockEntity extends BlockEntity {
             yieldUntil = now + PILOT_YIELD_TICKS;
         }
         if (now < yieldUntil) {
+            lastTurnTime = 0;   // the pilot's turn, not ours: start measuring over afterwards
             return;
         }
         int gear = Math.min(gearWanted, WalkerBrain.maxGear(core.getSpeed()));
@@ -1230,7 +1312,7 @@ public class AutopilotBlockEntity extends BlockEntity {
     }
 
     /** Output on the four sides: 15 on the side facing the target, falling to 0 at 90 degrees away. */
-    private void updateSignals(Vec3 mech, Vec3 forward, Vec3 toTarget) {
+    private void updateSignals(SubLevel sub, Vec3 forward, Vec3 toTarget) {
         if (--signalTimer > 0) {
             return;
         }
@@ -1239,7 +1321,7 @@ public class AutopilotBlockEntity extends BlockEntity {
         Direction[] sides = {Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST};
         int[] out = new int[4];
         for (int i = 0; i < 4; i++) {
-            Vec3 n = Vec3.atLowerCornerOf(sides[i].getNormal());
+            Vec3 n = sub.logicalPose().transformNormal(Vec3.atLowerCornerOf(sides[i].getNormal()));
             double relSide = Steering.signedAngle(forward, n);
             double diff = Math.abs(Steering.wrap(relTarget - relSide));
             out[i] = (int) Math.round(15 * Math.max(0, 1 - diff / (Math.PI / 2)));
@@ -1310,6 +1392,7 @@ public class AutopilotBlockEntity extends BlockEntity {
             if (found != null) {
                 return found.getBlockPos().immutable();
             }
+            return null;
         }
         for (BlockPos p : BlockPos.betweenClosed(worldPosition.offset(-LINK_RADIUS, -LINK_RADIUS, -LINK_RADIUS),
                 worldPosition.offset(LINK_RADIUS, LINK_RADIUS, LINK_RADIUS))) {
@@ -1360,6 +1443,14 @@ public class AutopilotBlockEntity extends BlockEntity {
             tag.putLong("WildId", wildId);
             tag.putInt("WildSize", wildSize);
         }
+        if (homePoint != null) {
+            CompoundTag home = new CompoundTag();
+            home.putDouble("X", homePoint.x);
+            home.putDouble("Y", homePoint.y);
+            home.putDouble("Z", homePoint.z);
+            home.putLong("Block", worldPosition.asLong());   // a copy of this build has its own home
+            tag.put("Home", home);
+        }
         if (plan != null && tripStage != TRIP_NONE) {
             tag.put("Plan", plan.toTag());
             tag.putInt("TripStage", tripStage);
@@ -1391,6 +1482,9 @@ public class AutopilotBlockEntity extends BlockEntity {
         wild = tag.getBoolean("Wild");
         wildId = tag.getLong("WildId");
         wildSize = tag.getInt("WildSize");
+        CompoundTag home = tag.getCompound("Home");
+        homePoint = tag.contains("Home") && home.getLong("Block") == worldPosition.asLong()
+                ? new Vec3(home.getDouble("X"), home.getDouble("Y"), home.getDouble("Z")) : null;
         if (tag.contains("Plan")) {
             plan = WalkerPlanData.fromTag(tag.getCompound("Plan"));
             tripStage = Mth.clamp(tag.getInt("TripStage"), TRIP_NONE, TRIP_RETURN);

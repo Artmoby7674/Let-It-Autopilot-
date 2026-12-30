@@ -140,7 +140,7 @@ public final class MechSpawner {
             """;
 
     private static final int ATTEMPT_INTERVAL_TICKS = 20;
-    private static final int MAX_PENDING = 8;
+    private static final int MAX_PENDING = 32;
 
     private final Deque<PendingSpawn> pending = new ArrayDeque<>();
     private int cooldown;
@@ -185,12 +185,27 @@ public final class MechSpawner {
             cooldown--;
             return;
         }
-        PendingSpawn next = pending.poll();
-        if (next == null) {
+        if (pending.isEmpty()) {
             return;
         }
         cooldown = ATTEMPT_INTERVAL_TICKS;
         MinecraftServer server = event.getServer();
+        // Chunks load at the edge of the view, farther than mechs may spawn: each waits until a player comes near
+        // enough, or its chunk unloads again.
+        PendingSpawn next = null;
+        for (java.util.Iterator<PendingSpawn> it = pending.iterator(); it.hasNext() && next == null; ) {
+            PendingSpawn p = it.next();
+            ServerLevel in = server.getLevel(p.dimension());
+            if (in == null || !in.hasChunk(p.chunk().x, p.chunk().z)) {
+                it.remove();
+            } else if (playerNear(in, p.chunk())) {
+                it.remove();
+                next = p;
+            }
+        }
+        if (next == null) {
+            return;
+        }
         ServerLevel level = server.getLevel(next.dimension());
         if (level != null) {
             try {
@@ -201,19 +216,22 @@ public final class MechSpawner {
         }
     }
 
+    /** Whether a player is within the spawn radius of a chunk, seen from above (they may be up high or deep down). */
+    private static boolean playerNear(ServerLevel level, ChunkPos chunk) {
+        double radius = AutopilotConfig.PLAYER_SEARCH_RADIUS.get();
+        for (ServerPlayer p : level.players()) {
+            if (!p.isSpectator() && Math.hypot(p.getX() - chunk.getMiddleBlockX(), p.getZ() - chunk.getMiddleBlockZ()) <= radius) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void attempt(MinecraftServer server, ServerLevel level, ChunkPos chunkPos) throws IOException {
         if (!level.hasChunk(chunkPos.x, chunkPos.z)) {
             return;
         }
-        List<ServerPlayer> near = new ArrayList<>();
-        Vec3 centre = Vec3.atCenterOf(chunkPos.getWorldPosition().offset(8, 64, 8));
-        double radius = AutopilotConfig.PLAYER_SEARCH_RADIUS.get();
-        for (ServerPlayer p : level.players()) {
-            if (p.position().distanceTo(centre) <= radius) {
-                near.add(p);
-            }
-        }
-        if (near.isEmpty()) {
+        if (!playerNear(level, chunkPos)) {
             return;
         }
 

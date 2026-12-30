@@ -220,11 +220,17 @@ public final class WalkerTweaks {
     private static boolean allPlanted(WalkerCoreBlockEntity be) {
         boolean any = false;
         for (LegRuntime leg : be.legs) {
+            if (leg.manualFoot != null || leg.grip != null) return false;   // an arm at work: the legs' solver moves it
             if (leg.arm) continue;
             if (!leg.grounded || leg.state != LegRuntime.State.STANCE) return false;
             any = true;
         }
         return any;
+    }
+
+    /** The walkers that moved their legs lately (server side). */
+    public static List<WalkerCoreBlockEntity> walkers() {
+        return List.copyOf(BODIES.keySet());
     }
 
     /** True while a parked walker's legs should not be moved. */

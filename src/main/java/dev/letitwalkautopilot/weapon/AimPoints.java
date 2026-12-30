@@ -26,6 +26,14 @@ public final class AimPoints {
     private AimPoints() {
     }
 
+    static void forget(UUID player) {
+        POINTS.remove(player);
+    }
+
+    static void forgetAll() {
+        POINTS.clear();
+    }
+
     public static void receive(ServerPlayer player, Vec3 point, Vec3 look) {
         if (!Double.isFinite(point.x) || !Double.isFinite(point.y) || !Double.isFinite(point.z)
                 || point.distanceToSqr(player.position()) > MAX_DISTANCE * MAX_DISTANCE) {

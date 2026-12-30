@@ -27,7 +27,8 @@ import java.util.UUID;
 
 /**
  * Who a walker belongs to, so walkers of friends never fight: the player who last piloted it, or who first set up its
- * autopilot. Kept per Walker Core (by dimension and position, which stay the same across reloads). Friends are the
+ * autopilot. Kept by the walker's own id, which Let it Walk gives each Walker Core and keeps across reloads (positions
+ * will not do: Sable gives a new walker the place of one that is gone). Friends are the
  * same player, or with Open Parties and Claims installed, players in the same party or allied parties.
  */
 @EventBusSubscriber(modid = LetItWalkAutopilot.MODID)
@@ -44,14 +45,42 @@ public final class WalkerOwners extends SavedData {
         return server.overworld().getDataStorage().computeIfAbsent(FACTORY, NAME);
     }
 
-    private static String key(ServerLevel level, BlockPos core) {
-        return level.dimension().location() + "|" + core.asLong();
+    @Nullable
+    private static WalkerCoreBlockEntity core(ServerLevel level, @Nullable BlockPos pos) {
+        return pos != null && level.isLoaded(pos) && level.getBlockEntity(pos) instanceof WalkerCoreBlockEntity be ? be : null;
+    }
+
+    /**
+     * The key of a walker. Owners saved by position (before 1.1.20) move over to the id of the walker standing there
+     * now, once; not to a wild mech, which has no owner.
+     */
+    private String key(ServerLevel level, WalkerCoreBlockEntity core) {
+        String id = "id|" + core.walkerId();
+        UUID old = owners.remove(level.dimension().location() + "|" + core.getBlockPos().asLong());
+        if (old != null) {
+            if (!wild(level, core)) {
+                owners.putIfAbsent(id, old);
+            }
+            setDirty();
+        }
+        return id;
+    }
+
+    private static boolean wild(ServerLevel level, WalkerCoreBlockEntity core) {
+        SubLevel body = Sable.HELPER.getContaining(level, core.getBlockPos());
+        return body != null && dev.letitwalkautopilot.util.PlotScan.find(body,
+                dev.letitwalkautopilot.blockentity.AutopilotBlockEntity.class,
+                dev.letitwalkautopilot.blockentity.AutopilotBlockEntity::isWild) != null;
     }
 
     /** Records the owner of the walker whose core is at {@code core}; {@code replace}: even if it has one. */
     public static void claim(ServerLevel level, BlockPos core, UUID player, boolean replace) {
+        WalkerCoreBlockEntity be = core(level, core);
+        if (be == null) {
+            return;
+        }
         WalkerOwners data = get(level.getServer());
-        String k = key(level, core);
+        String k = data.key(level, be);
         UUID old = data.owners.get(k);
         if (old == null || replace && !old.equals(player)) {
             data.owners.put(k, player);
@@ -62,31 +91,30 @@ public final class WalkerOwners extends SavedData {
     /** The owner of the walker {@code any} belongs to (body, leg or turret), or null for none (a wild mech). */
     @Nullable
     public static UUID ownerOf(ServerLevel level, SubLevel any) {
-        BlockPos core = WalkerTracker.coreOf(any);
+        SubLevel body = dev.letitwalkautopilot.weapon.WalkerGuns.vehicle(level, any);
+        WalkerCoreBlockEntity core = core(level, WalkerTracker.coreOf(body));
         if (core == null) {
-            SubLevel root = dev.letitwalkautopilot.weapon.WalkerGuns.walkerRoot(level, any);
-            core = root == null ? null : WalkerTracker.coreOf(root);
+            return null;
         }
         WalkerOwners data = get(level.getServer());
-        if (core != null) {
-            return data.owners.get(key(level, core));
+        return data.owners.get(data.key(level, core));
+    }
+
+    /**
+     * Whether a player may change the autopilot at {@code pos} (its mode, plan or Player ID). Without Open Parties and
+     * Claims, anyone; with it, not in a stranger's claim, and not on a stranger's walker. Wild mechs are anyone's.
+     */
+    public static boolean mayCommand(ServerLevel level, BlockPos pos, net.minecraft.world.entity.player.Player player) {
+        if (player.isSpectator() || !mayUse(level, pos, player)) {
+            return false;
         }
-        // A leg segment: find the owned walker whose legs include it.
-        String dim = level.dimension().location() + "|";
-        for (Map.Entry<String, UUID> e : data.owners.entrySet()) {
-            if (!e.getKey().startsWith(dim)) {
-                continue;
-            }
-            BlockPos pos = BlockPos.of(Long.parseLong(e.getKey().substring(dim.length())));
-            if (level.isLoaded(pos) && level.getBlockEntity(pos) instanceof WalkerCoreBlockEntity be) {
-                for (dev.letitwalk.walker.LegRuntime leg : be.legs) {
-                    if (leg != null && leg.built != null && leg.built.segments.contains(any.getUniqueId())) {
-                        return e.getValue();
-                    }
-                }
-            }
+        SubLevel on = Sable.HELPER.getContaining(level, pos);
+        if (!partiesActive() || on == null || level.getBlockEntity(pos)
+                instanceof dev.letitwalkautopilot.blockentity.AutopilotBlockEntity be && be.isWild()) {
+            return true;
         }
-        return null;
+        UUID owner = ownerOf(level, on);
+        return owner == null || friends(level.getServer(), owner, player.getUUID());
     }
 
     /** Whether Open Parties and Claims is installed and working. */
@@ -111,7 +139,10 @@ public final class WalkerOwners extends SavedData {
             }
             UUID owner = OpacCompat.claimOwner(level, at);
             return owner == null || friends(level.getServer(), owner, player.getUUID());
-        } catch (RuntimeException | LinkageError e) {
+        } catch (RuntimeException e) {
+            LetItWalkAutopilot.LOGGER.warn("Open Parties and Claims claim check failed; refused this once", e);
+            return false;
+        } catch (LinkageError e) {
             opacFailed = true;
             LetItWalkAutopilot.LOGGER.warn("Open Parties and Claims claim check failed; claims are not checked", e);
             return true;
@@ -131,7 +162,10 @@ public final class WalkerOwners extends SavedData {
         }
         try {
             return OpacCompat.friends(server, a, b);
-        } catch (RuntimeException | LinkageError e) {
+        } catch (RuntimeException e) {
+            LetItWalkAutopilot.LOGGER.warn("Open Parties and Claims party check failed", e);
+            return false;
+        } catch (LinkageError e) {
             opacFailed = true;
             LetItWalkAutopilot.LOGGER.warn("Open Parties and Claims party check failed; walkers will only spare "
                     + "their own owner's walkers", e);

@@ -46,6 +46,12 @@ public final class WariumTicks {
     private WariumTicks() {
     }
 
+    static void forgetAll() {
+        LAST_TICK.clear();
+        BLOCKS.clear();
+        SCANNED.clear();
+    }
+
     /** Called when any block's scheduled tick runs. */
     public static void ticked(ServerLevel level, BlockPos pos, Block block) {
         if (selfTicking(block)) {

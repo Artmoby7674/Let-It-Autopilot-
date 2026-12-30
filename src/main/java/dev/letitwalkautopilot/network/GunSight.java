@@ -6,25 +6,46 @@ import org.jetbrains.annotations.Nullable;
 public final class GunSight {
     @Nullable
     private static volatile AutopilotNetwork.GunSightPayload latest;
-    private static volatile long receivedAt;
+    private static volatile int age;
+    /** The sight is dropped after this many client ticks without a new one (the server tells when it ends, see below). */
+    private static final int KEEP = 100;
 
     private GunSight() {
     }
 
     static void receive(AutopilotNetwork.GunSightPayload payload) {
+        if (payload.remote() && payload.own().isEmpty()) {
+            // The server's word that this player left their controller (see SwivelControl).
+            AutopilotNetwork.GunSightPayload p = latest;
+            if (p != null && p.remote()) {
+                latest = null;
+            }
+            return;
+        }
         latest = payload;
-        receivedAt = System.currentTimeMillis();
+        age = 0;
+    }
+
+    /**
+     * Every client tick. Counted in ticks the game really ran, not by the clock: a freeze or the pause menu must not
+     * end the sight, which would throw the aiming camera out of its view and back.
+     */
+    public static void tick(boolean inWorld, boolean paused) {
+        if (!inWorld) {
+            latest = null;
+        } else if (!paused && age < KEEP) {
+            age++;
+        }
     }
 
     /**
      * The sight, if one arrived lately (the server sends one every quarter second while piloting a walker or using a
-     * controller with gun swivels bound to it; a controller's goes stale sooner, so leaving it ends the view quickly).
+     * controller with gun swivels bound to it). It outlasts a lag spike; leaving a controller ends it at once.
      */
     @Nullable
     public static AutopilotNetwork.GunSightPayload current() {
         AutopilotNetwork.GunSightPayload p = latest;
-        long age = System.currentTimeMillis() - receivedAt;
-        return p != null && age < (p.remote() ? 600 : 1000) ? p : null;
+        return p != null && age < KEEP ? p : null;
     }
 
     /** True while using a controller that has gun swivels bound to it. */

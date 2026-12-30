@@ -3,7 +3,6 @@ package dev.letitwalkautopilot.weapon;
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.letitwalkautopilot.util.Steering;
 import dev.ryanhcode.sable.Sable;
-import dev.ryanhcode.sable.companion.math.BoundingBox3ic;
 import dev.ryanhcode.sable.companion.math.Pose3dc;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.core.BlockPos;
@@ -115,6 +114,15 @@ public final class WalkerGuns {
     private static final Map<BlockPos, Long> PULSED = new HashMap<>();
 
     private WalkerGuns() {
+    }
+
+    static void forgetAll() {
+        GUNS.clear();
+        WILD.clear();
+        PROVOKED.clear();
+        ENGAGED.clear();
+        TARGETS.clear();
+        PULSED.clear();
     }
 
     private static TagKey<Block> tag(String path) {
@@ -275,6 +283,11 @@ public final class WalkerGuns {
     public static Vec3 walkerCentre(ServerLevel level, UUID root) {
         SubLevel sub = walker(level, root);
         return sub == null ? null : centre(sub);
+    }
+
+    /** The body any part (turret, leg) belongs to; the part itself if it is a body. */
+    public static SubLevel vehicle(ServerLevel level, SubLevel any) {
+        return WariumCompat.vehicle(level, any);
     }
 
     /** The body a part (turret) belongs to; the part itself if it is a body. */
@@ -467,7 +480,7 @@ public final class WalkerGuns {
         if (target.point().distanceTo(from) > gun.range()) {
             return;
         }
-        if (aimAt(level, pose, gun.pos(), target.point()) && clearShot(level, body, part, pose, gun, target, own)) {
+        if (aimAt(level, pose, gun.pos(), target.point()) && ready(gun, now) && clearShot(level, body, part, pose, gun, target, own)) {
             fire(level, gun, now);
         }
     }
@@ -506,7 +519,7 @@ public final class WalkerGuns {
     }
 
     /** Follows a shell (each tick: move, lose 1% of its speed, fall 0.05; no known speed: a straight line). */
-    private static boolean hits(ServerLevel level, Vec3 from, Vec3 dir, float speed, double maxDistance,
+    static boolean hits(ServerLevel level, Vec3 from, Vec3 dir, float speed, double maxDistance,
                                 Set<UUID> own, Target target) {
         boolean straight = speed <= 0f;
         Vec3 pos = from;
@@ -526,7 +539,7 @@ public final class WalkerGuns {
             }
             if (hit != null) {
                 return target.walker() != null && hit.sub() != null
-                        && WariumCompat.root(level, hit.sub()).getUniqueId().equals(target.walker());
+                        && WariumCompat.vehicle(level, hit.sub()).getUniqueId().equals(target.walker());
             }
             travelled += vel.length();
             pos = next;
@@ -633,12 +646,28 @@ public final class WalkerGuns {
         return onTarget;
     }
 
+    /** Whether a gun's pulse gap has passed (always, for guns that fire while held). */
+    static boolean ready(Gun gun, long now) {
+        Long last = gun.pulse() ? PULSED.get(gun.pos()) : null;
+        return last == null || now - last >= gun.pulseGap() || now < last;
+    }
+
+    /** Whether a shot from a gun fired every tick is worth checking now: held guns keep firing a few ticks anyway. */
+    static boolean due(Gun gun, long now) {
+        return ready(gun, now) && (gun.pulse() || gun.hold() < SHOT_CHECK
+                || Math.floorMod(now + gun.pos().hashCode(), SHOT_CHECK) == 0);
+    }
+
+    private static final int SHOT_CHECK = 4;
+
     /** Fires a gun: a pulse for cannons and rocket pods (at most every pulse gap), a held signal for the rest. */
     static void fire(ServerLevel level, Gun gun, long now) {
         if (gun.pulse()) {
-            Long last = PULSED.get(gun.pos());
-            if (last != null && now - last < gun.pulseGap() && now >= last) {
+            if (!ready(gun, now)) {
                 return;
+            }
+            if (PULSED.size() > 4096) {
+                PULSED.clear();
             }
             PULSED.put(gun.pos(), now);
             GunTrigger.hold(level, gun.pos(), now);
@@ -658,19 +687,15 @@ public final class WalkerGuns {
         }
         List<Gun> found = new ArrayList<>();
         if (dev.letitwalkautopilot.data.WeaponProfiles.any()) {
-            BoundingBox3ic box = part.getPlot().getBoundingBox();
-            for (BlockPos p : BlockPos.betweenClosed(box.minX(), box.minY(), box.minZ(), box.maxX(), box.maxY(),
-                    box.maxZ())) {
-                BlockState state = level.getBlockState(p);
-                if (state.isAir()) {
-                    continue;
-                }
-                var profile = dev.letitwalkautopilot.data.WeaponProfiles.of(state);
-                if (profile != null) {
-                    found.add(new Gun(p.immutable(), profile.tier(), profile.pulseBlocks().test(state), profile.range(),
-                            profile.pulseGap(), profile.hold()));
-                }
-            }
+            dev.letitwalkautopilot.util.PlotScan.matching(part,
+                    state -> dev.letitwalkautopilot.data.WeaponProfiles.of(state) != null, (p, state) -> {
+                        var profile = dev.letitwalkautopilot.data.WeaponProfiles.of(state);
+                        found.add(new Gun(p.immutable(), profile.tier(), profile.pulseBlocks().test(state), profile.range(),
+                                profile.pulseGap(), profile.hold()));
+                    });
+        }
+        if (GUNS.size() > 2048) {
+            GUNS.clear();
         }
         GUNS.put(part.getUniqueId(), new Scan(now, found));
         return found;

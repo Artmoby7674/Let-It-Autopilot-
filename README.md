@@ -1,7 +1,65 @@
-# Let it Walk! Autopilot
+# Let It Autopilot!
 
-This is an addon for **Let it Walk!** 0.1.5 (NeoForge 1.21.1) that adds features and fixes bugs. Its main feature is an autopilot
-block that links to a Walker Core and steers the walker by feeding it the same inputs the pilot controls use, but I also cramped a bunch of compatibilities for Warium and CBC to create the ultimate mecha fighting gameplay. (Everything is of course configurable)
+is an addon that brings a lot of features and bug fixes to Let It Walk! 0.1.5 with the industrial theme. It started with an autopilot, but it now also has everything you need for mecha fights (everything is configurable of course).
+
+**This includes:**
+
+- An Autopilot block that:
+  - Links to the walker core and gives it pathfinding around obstacles
+  - Has different behaviors such as following, wandering, passive, aggressive...
+  - Can be given a Walker Plan to loop it on a route or send it to a point to attack (it circles around it)
+  - Can be given a Player ID so it only follows that player
+  - Aims and fires the WariumCE guns of the walker by itself when aggressive
+
+Note: the walker will be forceloaded when given a target or when following you.
+
+![The Autopilot block](https://cdn.modrinth.com/data/cached_images/c312b5db380043f0aa59f904f1e93e9ba9efc12c.png)
+
+- Weapons for walkers and vehicles (made for WariumCE and Create Big Cannons, both optional):
+  - Gun Swivels: turret bearings that turn everything built on them towards where you look. They can be set to Default, Anti-Air (shoots ahead of the target) or Artillery (where you are given a nice spatial GUI)
+  - They also work without a walker, just bind them to a typewriter or a lectern with a linked controller
+  - A weapon list to choose what you fire, sights that show where your shells will land, target lock-on and a zoom
+  - Artillery sights with a compass, an elevation ruler and the predicted landing coordinates (uses Distant Horizons for far terrain ballistic shots if you have it)
+  - Ammo Containers: they connect like vaults and reload the guns on your vehicle
+  - The AIO Shell: a Create Big Cannons shell with its propellant built in. Cannons on a vehicle load themselves with it (no more loading by hand)
+  - WariumCE missiles are guided by your lock and get a marker on your screen, and the ones locked on you are marked.
+
+- Heavier and more realistic walkers:
+  - Overhaul of LIW's feet blocks being used as ground contact points and allowing for palm and toes on legs with accurate ground contact.
+  - Log blocks destruction (doesn't drop to prevent lag and abusing this feature)
+  - Ground "destruction". Grass blocks are turned into coarse dirt and stone into cobble if your machine is heavy enough.
+  - Steam boost: put a heated Create boiler against the back of the Walker Core to unlock a 6th gear. The heavier the walker, the bigger the boiler (and yes, the joints go "pshhh" because cool steam go brrr)
+
+Note: walkers built before version 1.1.24 (or before this addon was installed) need to be disassembled and reassembled once to get the new feet.
+
+- Naturally spawning enemies:
+  - Walkers can be found in nature and the aggressive ones will try to attack you. Only one can spawn per region.
+  - Defeating a walker will "free" its region, so no new ones will spawn there. It also raises an invisible progress level (shared by the whole server), and stronger walkers will start spawning.
+  - Fleeing combat will result in the enemy walker giving up after some chasing and the progress going down, making the next enemies weaker.
+
+Note: natural spawning is off by default, and you need to add your own walker schematics. You can do both in game from Mods > Let It Autopilot > Config: add your walkers there, then turn on Natural Spawning in the general settings (or read guide.md in the mod's config folder). Add at least one walker with size class 1, because bigger ones only unlock after defeating smaller ones.
+
+- The Courier Ant:
+  - A little guy that picks up loose Create packages and brings them to the frogport you named it after. It can climb walls and walk on ceilings too. (idrk why I added that but you have it ig)
+
+- Various bug fixes and tweaks for LIW:
+  - The pilot controls don't cancel left and right clicks anymore when unbound, allowing for other interactions with surrounding elements (levers, buttons... ect) with mods such as Dashpanels.
+  - Swimming with a mech is now easier, mainly getting out of the water, and you can also walk underwater (note that when given a target, the autopilot can use jet boots over oceans to get to its goal or swim if it really needs to)
+  - Super glue and honey glue stay on walkers when assembling them
+  - Walker body and leg part size limits can be changed in the config
+  - Parked legs hold still and hanging legs swing under their own weight
+
+- Compatibility:
+  - "Create: Radars": guided WariumCE missiles set off the alarm, and radar-guided ones can be jammed with the directional jammer
+  - Open Parties and Claims: strangers can't command your walkers, and walkers don't break logs or leave footprints in protected claims
+
+**Requires:** Minecraft 1.21.1 (NeoForge 21.1.x), Create 6.0.10, Sable 2.x and Let It Walk! 0.1.5.
+
+**Optional:** WariumCE, Create: Radars, Create Big Cannons, Open Parties and Claims (OPAC).
+
+---
+
+# More details
 
 ## Fixes and tweaks to Let it Walk
 
@@ -35,7 +93,7 @@ block that links to a Walker Core and steers the walker by feeding it the same i
 - **Redstone output**: The autopilot will output a signal of 0 to 15 based on the angle to the target, just like the navigation table from aeronautics.
 - **Natural mech spawning**: You can toggle natural spawing. On chunk load a rare roll will spawn a walker. Create schematic works: if you build a mech, you can save it unassembled with the Schematic and Quill, and put the `.nbt` file in
   `config/letitwalk_autopilot/schematics/` named `<behavior>_<feet>_<body>_<class>.nbt` (see `config/letitwalk_autopilot/guide.md`). It needs a Walker Core and an autopilot. If all that is met it will be able to spawn.
-- **World progress**: The addon works with a progress system. Upon creating a world, your reputation will be set to 1. Only small wakers (class 1) will spawn. If you defeat a class 1, your reputation will go up to 2. This will make class 2 walkers able to spawn. If you flee a fight, it will go back to 1. When defeating a mecha, the region it spawned in will be set as "free" which will prevent any future spawn. Reputation is per player but freed land is shared through a whole server (allows for choice of gameplay and prevents spawns in bases).
+- **World progress**: The addon works with a progress system shared by the whole server. In a new world, only small walkers (class 1) will spawn. Every 2 wild walkers defeated unlocks the next class (up to 7, class 8 needs 20 defeats). If you flee a fight, the progress goes down by one. When defeating a mecha, the region it spawned in will be set as "free" which will prevent any future spawn (prevents spawns in bases).
 
 ## Courier Ant
 
@@ -75,13 +133,6 @@ This little guy tidies up loose Create packages. You can place one on the ground
   Warium's). Warium's speed scaling and its `wariumBlockWeaponRecoil` gamerule still apply.
 - **WariumCE**: Warium guns on a walker or ship, on its body or on its turrets, are reloaded from that structure's ammo containers as soon as they are empty (checked every second). A wait can be added per kind in `[weapons]` in the config: `lightReloadSeconds` (machine guns, autocannon drums, smoke launchers), `heavyReloadSeconds` (battle cannons, artillery, rocket pods), `missileReloadSeconds` (Spear rocket pods); all 0 by default. The guns covered are listed in the block tags `letitwalk_autopilot:warium/*`.
 
-## Requirements
-
-- Minecraft 1.21.1, NeoForge 21.1.x
-- Create 6.0.10, Sable 2.x, Let it Walk! 0.1.5
-Optional:
-- WariumCE
-
 ## Mech schematics
 
 Put Create schematic files (`.nbt`) in `config/letitwalk_autopilot/schematics/`. A README is written there on first start.
@@ -102,10 +153,11 @@ with the behavior from the file name.
 
 `config/letitwalk_autopilot-common.toml`:
 
-- `spawn.enabled`: turn natural spawning on or off.
+- `spawn.enabled`: turn natural spawning on or off. Off by default.
 - `spawn.oneInChunkLoads`: roughly 1 in N chunk loads rolls a spawn. Default 600.
 - `spawn.maxBlockLight`: spawn only where block light is at or below this. Default 7.
-- `spawn.class8Reputation`: reputation needed for size class 8. Default 20.
+- `spawn.defeatsPerClass`: wild mechs to defeat to unlock the next size class. Default 2.
+- `spawn.class8Defeats`: wild mechs to defeat before size class 8 can spawn. Default 20.
 - `spawn.playerRadius`: mechs only spawn within this many blocks of a player.
 - `control.turnSign`: set to -1.0 if mechs turn the wrong way.
 

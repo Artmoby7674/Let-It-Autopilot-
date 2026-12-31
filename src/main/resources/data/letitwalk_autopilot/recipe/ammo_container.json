@@ -1,0 +1,14 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "S",
+    "B",
+    "S"
+  ],
+  "key": {
+    "S": { "item": "let_it_walk:klaxium_sheet" },
+    "B": { "item": "minecraft:barrel" }
+  },
+  "result": { "id": "letitwalk_autopilot:ammo_container", "count": 1 }
+}

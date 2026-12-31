@@ -1,0 +1,14 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    " E ",
+    "ACA"
+  ],
+  "key": {
+    "E": { "item": "create:electron_tube" },
+    "A": { "item": "let_it_walk:articulation_unit" },
+    "C": { "item": "let_it_walk:klaxium_casing" }
+  },
+  "result": { "id": "letitwalk_autopilot:courier_ant", "count": 1 }
+}

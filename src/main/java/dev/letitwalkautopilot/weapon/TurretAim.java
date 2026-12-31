@@ -622,7 +622,7 @@ final class TurretAim {
         }
         Vec3 f = Vec3.atLowerCornerOf(facing.getNormal());
         BlockEntity be = level.getBlockEntity(pos);
-        if (be == null || !facing.getAxis().isHorizontal()) {
+        if (be == null || !facing.getAxis().isHorizontal() || WalkerGuns.straightOnly(level, pos)) {
             return f;
         }
         CompoundTag data = be.getPersistentData();

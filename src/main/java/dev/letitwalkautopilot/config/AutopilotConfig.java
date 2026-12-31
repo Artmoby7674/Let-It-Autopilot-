@@ -28,6 +28,14 @@ public final class AutopilotConfig {
     public static final ModConfigSpec.IntValue STEAM_BOOST_MAX_LEVEL;
     public static final ModConfigSpec.IntValue STEAM_BOOST_FULL_MASS;
     public static final ModConfigSpec.BooleanValue STEAM_EFFECTS;
+    public static final ModConfigSpec.BooleanValue ARTICULATED_FEET;
+    public static final ModConfigSpec.IntValue TOE_DROOP;
+    public static final ModConfigSpec.BooleanValue BREAK_LOGS;
+    public static final ModConfigSpec.IntValue LOG_BREAK_MASS;
+    public static final ModConfigSpec.DoubleValue LOG_BREAK_ENERGY;
+    public static final ModConfigSpec.BooleanValue FOOTPRINTS;
+    public static final ModConfigSpec.IntValue GRASS_FOOTPRINT_MASS;
+    public static final ModConfigSpec.IntValue STONE_FOOTPRINT_MASS;
     public static final ModConfigSpec.IntValue MAX_TURRET_BLOCKS;
     public static final ModConfigSpec.DoubleValue CANNON_RECOIL;
     public static final ModConfigSpec.DoubleValue TURRET_STIFFNESS;
@@ -51,8 +59,8 @@ public final class AutopilotConfig {
         ModConfigSpec.Builder b = new ModConfigSpec.Builder();
 
         b.push("spawn");
-        SPAWN_ENABLED = b.comment("Allow mechs to spawn naturally when chunks load.")
-                .define("enabled", true);
+        SPAWN_ENABLED = b.comment("Allow the mechs in the mech list to spawn naturally when chunks load. Off by default.")
+                .define("enabled", false);
         SPAWN_ONE_IN_CHUNK_LOADS = b.comment("Roughly 1 in N chunk loads rolls a spawn. Higher = rarer.")
                 .defineInRange("oneInChunkLoads", 600, 1, 1_000_000);
         MAX_BLOCK_LIGHT = b.comment("Spawn only where block light is at or below this value (0-15).")
@@ -113,6 +121,28 @@ public final class AutopilotConfig {
                 .defineInRange("steamBoostFullMass", 5600, 1, 1_000_000);
         STEAM_EFFECTS = b.comment("Leg hinges and swivels puff steam while a walker walks in gear 6, and hiss when it stops.")
                 .define("steamEffects", true);
+        ARTICULATED_FEET = b.comment("Feet with a flat palm and toes. Going down a leg, the first part with a foot block is",
+                        "the palm: the joint above it keeps it level. Leg hinges past the palm that lead to more foot",
+                        "blocks are toes, which hang while the foot is up and bend to the ground when it lands.",
+                        "Reassemble a walker after changing this.")
+                .define("articulatedFeet", true);
+        TOE_DROOP = b.comment("How far toes hang down while the foot is up, in degrees. A toe hinge given its own angle",
+                        "with the Leg Positioner uses that instead.")
+                .defineInRange("toeDroop", 35, 0, 60);
+        BREAK_LOGS = b.comment("Heavy or fast walkers break the logs they run into, without drops. Never wild mechs, and",
+                        "never in another player's claim (Open Parties and Claims).")
+                .define("breakLogs", true);
+        LOG_BREAK_MASS = b.comment("Weight from which a walker breaks logs at any speed.")
+                .defineInRange("logBreakMass", 5500, 0, 1_000_000);
+        LOG_BREAK_ENERGY = b.comment("Lighter walkers break logs too when half their weight times their speed (blocks per second)",
+                        "squared reaches this. 25000 is a 5500 walker at 3 blocks per second, or a 2000 one at 5.")
+                .defineInRange("logBreakEnergy", 25_000.0, 0.0, 1.0e9);
+        FOOTPRINTS = b.comment("Heavy walkers leave footprints in the shape of their feet, under the same rules as breakLogs.")
+                .define("footprints", true);
+        GRASS_FOOTPRINT_MASS = b.comment("Weight from which feet turn grass blocks into coarse dirt.")
+                .defineInRange("grassFootprintMass", 2000, 0, 1_000_000);
+        STONE_FOOTPRINT_MASS = b.comment("Weight from which feet turn stone into cobblestone.")
+                .defineInRange("stoneFootprintMass", 10_500, 0, 1_000_000);
         b.pop();
 
         b.push("weapons");

@@ -218,8 +218,9 @@ public final class PilotWeapons {
 
     /**
      * Aims the guns of the selected kind on these structures at {@code target}, and fires them while left click is
-     * held. {@code locked}: the target is the player's lock, which Anti-Air guns lead (as their turrets do) and
-     * Artillery ignores for the look.
+     * held. {@code locked}: the target is the player's lock, which Anti-Air guns lead (as their turrets do).
+     * Artillery guns shoot straight along their barrel: only their swivels (and the vehicle) aim them, so a cannon that
+     * cannot turn sideways does not shoot sideways either.
      */
     private static void shoot(ServerLevel level, ServerPlayer pilot, Choice choice, List<SubLevel> parts, Vec3 target,
                               boolean locked) {
@@ -233,21 +234,25 @@ public final class PilotWeapons {
         }
         for (SubLevel part : parts) {
             Pose3dc pose = part.logicalPose();
-            GunType type = locked ? GunSwivelBlockEntity.typeOf(part.getUniqueId()) : GunType.DEFAULT;
+            GunType type = GunSwivelBlockEntity.typeOf(part.getUniqueId());
             for (WalkerGuns.Gun gun : WalkerGuns.guns(level, part)) {
+                boolean straight = WalkerGuns.straightOnly(level, gun.pos());
+                if (straight) {
+                    WalkerGuns.straighten(level, gun.pos());
+                }
                 if (!choice.id().equals(BuiltInRegistries.BLOCK.getKey(level.getBlockState(gun.pos()).getBlock()).toString())) {
                     continue;
                 }
-                Vec3 from = pose.transformPosition(Vec3.atCenterOf(gun.pos()));
-                float speed = TurretAim.wariumSpeed(level, gun.pos());
-                Vec3 at = target;
-                if (type == GunType.ARTILLERY) {
-                    at = SwivelControl.lookSpot(level, pilot);
-                } else if (type == GunType.ANTI_AIR) {
-                    at = TurretAim.lead(target, PilotLock.velocity(pilot.getUUID()), from, speed,
-                            dev.letitwalkautopilot.util.Ballistics.WARIUM_DRAG);
+                if (!straight) {
+                    Vec3 from = pose.transformPosition(Vec3.atCenterOf(gun.pos()));
+                    float speed = TurretAim.wariumSpeed(level, gun.pos());
+                    Vec3 at = locked && type == GunType.ANTI_AIR
+                            ? TurretAim.lead(target, PilotLock.velocity(pilot.getUUID()), from, speed,
+                                    dev.letitwalkautopilot.util.Ballistics.WARIUM_DRAG)
+                            : target;
+                    WalkerGuns.aim(level, pose, gun.pos(),
+                            dev.letitwalkautopilot.util.Ballistics.aimPoint(from, at, speed));
                 }
-                WalkerGuns.aim(level, pose, gun.pos(), dev.letitwalkautopilot.util.Ballistics.aimPoint(from, at, speed));
                 if (!choice.held()) {
                     continue;
                 }

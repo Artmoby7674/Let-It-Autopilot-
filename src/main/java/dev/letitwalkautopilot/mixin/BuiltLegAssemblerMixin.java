@@ -1,9 +1,14 @@
 package dev.letitwalkautopilot.mixin;
 
+import dev.letitwalk.walker.LegRuntime;
 import dev.letitwalkautopilot.config.AutopilotConfig;
+import dev.letitwalkautopilot.foot.FootPlan;
 import dev.letitwalkautopilot.util.HingePlan;
+import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.common.ModConfigSpec;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -12,6 +17,9 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.spongepowered.asm.mixin.injection.Constant;
 import org.spongepowered.asm.mixin.injection.ModifyConstant;
+
+import java.util.List;
+import java.util.Set;
 
 /**
  * Replaces Let it Walk's hard-coded walker size limits, which are not in its config, with this mod's config
@@ -43,6 +51,21 @@ public abstract class BuiltLegAssemblerMixin {
     private static void letitwalkAutopilot$hingeAxes(@Coerce Object view, BlockPos corePos, Direction facing,
                                                     CallbackInfoReturnable<Object> cir) {
         HingePlan.apply(view, facing, cir.getReturnValue());
+    }
+
+    /** Ends each leg at its palm, with toes past it (see FootPlan). */
+    @Inject(method = "walkChain", at = @At("RETURN"), cancellable = true)
+    private static void letitwalkAutopilot$palmAndToes(@Coerce Object view, BlockPos root, Set<BlockPos> used,
+                                                       CallbackInfoReturnable<Object> cir) {
+        cir.setReturnValue(FootPlan.split(view, cir.getReturnValue(), used));
+    }
+
+    @Inject(method = "buildLegs", at = @At("RETURN"))
+    private static void letitwalkAutopilot$linkToes(ServerLevel level, @Coerce Object plan, ServerSubLevel hull,
+                                                    Vec3 hullOff, List<List<ServerSubLevel>> segs,
+                                                    List<List<Vec3>> offs, Vec3 coreCorner,
+                                                    CallbackInfoReturnable<List<LegRuntime>> cir) {
+        FootPlan.link(level, plan, segs, offs, cir.getReturnValue());
     }
 
     /** The configured value, or Let it Walk's own if the config is not loaded yet. */

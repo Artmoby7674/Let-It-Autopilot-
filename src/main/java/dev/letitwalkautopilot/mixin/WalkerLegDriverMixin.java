@@ -2,6 +2,7 @@ package dev.letitwalkautopilot.mixin;
 
 import dev.letitwalk.content.WalkerCoreBlockEntity;
 import dev.letitwalk.walker.WalkerFrame;
+import dev.letitwalkautopilot.foot.FootRig;
 import dev.letitwalkautopilot.util.WalkerTweaks;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import org.spongepowered.asm.mixin.Mixin;
@@ -21,7 +22,10 @@ public abstract class WalkerLegDriverMixin {
         WalkerTweaks.beforeSolve(be, WalkerFrame.pose(body.logicalPose(), be.toSurface,
                 WalkerFrame.scaleOf(body.logicalPose())), time);
         if (WalkerTweaks.legsFrozen(be)) {
+            FootRig.hold(be);
             ci.cancel();
+        } else {
+            FootRig.beforeSolve(be, body, time);
         }
     }
 }

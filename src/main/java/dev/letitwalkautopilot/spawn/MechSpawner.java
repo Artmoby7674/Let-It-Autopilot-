@@ -62,13 +62,16 @@ public final class MechSpawner {
             Wild mechs spawn from the mechs in `config/letitwalk_autopilot/mechs.json`. Each one is a schematic in
             `config/letitwalk_autopilot/schematics/` with its own spawn settings.
 
+            **Natural spawning is off by default.** Turn on "Natural Spawning" under Wild Mech Spawning in the mod's
+            general settings, or set `enabled = true` under `[spawn]` in `config/letitwalk_autopilot-common.toml`.
+
             ## Adding a mech (in game)
 
             1. Build the mech with a Walker Core. Either leave it unassembled and save it with Create's Schematic and
                Quill, or assemble it and save it with Sable Photomancy.
             2. Press Esc, open Mods, pick Let It Autopilot and press Config.
             3. Press "Add saved build", pick your save, then set its behavior, size class and where it may spawn.
-            4. Press Done. The save is copied into the schematics folder and the mech can spawn right away.
+            4. Press Done. The save is copied into the schematics folder and the mech can spawn right away if natural spawning is on.
 
             If you save the build again later, select it and press "Update from save".
 

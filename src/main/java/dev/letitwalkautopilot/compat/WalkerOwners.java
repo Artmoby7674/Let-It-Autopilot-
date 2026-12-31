@@ -117,6 +117,36 @@ public final class WalkerOwners extends SavedData {
         return owner == null || friends(level.getServer(), owner, player.getUUID());
     }
 
+    /** Whether the walker of this core is a wild mech. */
+    public static boolean isWild(ServerLevel level, WalkerCoreBlockEntity core) {
+        return wild(level, core);
+    }
+
+    /** The owner of the walker of this core, or null. */
+    @Nullable
+    public static UUID ownerOf(ServerLevel level, WalkerCoreBlockEntity core) {
+        WalkerOwners data = get(level.getServer());
+        return data.owners.get(data.key(level, core));
+    }
+
+    /** Whether a walker of {@code owner} may change the block at a world position: not in a stranger's claim. */
+    public static boolean mayBreak(ServerLevel level, BlockPos pos, @Nullable UUID owner) {
+        if (!partiesActive()) {
+            return true;
+        }
+        try {
+            UUID claimed = OpacCompat.claimOwner(level, pos);
+            return claimed == null || friends(level.getServer(), claimed, owner);
+        } catch (RuntimeException e) {
+            LetItWalkAutopilot.LOGGER.warn("Open Parties and Claims claim check failed; block left alone", e);
+            return false;
+        } catch (LinkageError e) {
+            opacFailed = true;
+            LetItWalkAutopilot.LOGGER.warn("Open Parties and Claims claim check failed; claims are not checked", e);
+            return true;
+        }
+    }
+
     /** Whether Open Parties and Claims is installed and working. */
     public static boolean partiesActive() {
         return OPAC && !opacFailed;

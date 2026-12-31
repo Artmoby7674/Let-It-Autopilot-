@@ -7,6 +7,7 @@ import dev.ryanhcode.sable.companion.math.Pose3dc;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
@@ -603,7 +604,7 @@ public final class WalkerGuns {
 
     /**
      * Turns a Warium gun's own aim (X / Z / Pitch) towards {@code target}, as far as its cone allows. True when it
-     * then points at the target.
+     * then points at the target, or when it only shoots straight ({@link #straightOnly}).
      */
     static boolean aim(ServerLevel level, Pose3dc pose, BlockPos pos, Vec3 target) {
         BlockState state = level.getBlockState(pos);
@@ -611,6 +612,10 @@ public final class WalkerGuns {
         BlockEntity be = level.getBlockEntity(pos);
         if (facing == null || be == null) {
             return false;
+        }
+        if (straightOnly(level, pos)) {
+            straighten(level, pos);
+            return true;   // nothing to aim: whether its shell gets there is up to clearShot
         }
         Vec3 from = pose.transformPosition(Vec3.atCenterOf(pos));
         // Into the gun's own (plot) space, where Warium reads its aim.
@@ -644,6 +649,38 @@ public final class WalkerGuns {
             be.setChanged();
         }
         return onTarget;
+    }
+
+    /**
+     * Whether a gun only shoots straight along its barrel, whatever its own aim (X / Z / Pitch) says: Warium's
+     * artillery on any structure, and every cannon on an Artillery swivel. The swivels and the vehicle aim those.
+     */
+    public static boolean straightOnly(ServerLevel level, BlockPos pos) {
+        SubLevel part = Sable.HELPER.getContaining(level, pos);
+        if (part == null) {
+            return false;   // standing in the world: Warium's own way
+        }
+        BlockState state = level.getBlockState(pos);
+        if (BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath().equals("artillerybreech")) {
+            return true;
+        }
+        return !state.is(WariumCompat.MISSILE) && !state.is(WariumCompat.HARDPOINT)
+                && GunSwivelBlockEntity.typeOf(part.getUniqueId()) == GunType.ARTILLERY;
+    }
+
+    /** Sets a Warium gun's own aim back to straight along its barrel. */
+    public static void straighten(ServerLevel level, BlockPos pos) {
+        BlockEntity be = level.getBlockEntity(pos);
+        if (be == null) {
+            return;
+        }
+        CompoundTag data = be.getPersistentData();
+        if (data.getDouble("X") != 0 || data.getDouble("Z") != 0 || data.getDouble("Pitch") != 0) {
+            data.putDouble("X", 0);
+            data.putDouble("Z", 0);
+            data.putDouble("Pitch", 0);
+            be.setChanged();
+        }
     }
 
     /** Whether a gun's pulse gap has passed (always, for guns that fire while held). */
